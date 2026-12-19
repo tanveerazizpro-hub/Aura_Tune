@@ -316,6 +316,7 @@ private fun SongRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AlbumArt(
+            contentUri = song.contentUri,
             albumArtUri = song.albumArtUri,
             size = 48.dp,
             cornerRadius = 8.dp
@@ -367,6 +368,7 @@ private fun PlayerBar(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AlbumArt(
+                contentUri = song.contentUri,
                 albumArtUri = song.albumArtUri,
                 size = 52.dp,
                 cornerRadius = 10.dp
