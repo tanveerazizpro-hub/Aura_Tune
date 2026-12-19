@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +30,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -54,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -62,6 +68,7 @@ import kotlinx.coroutines.delay
 
 private val AuraCharcoal = Color(0xFF121212)
 private val AuraCard = Color(0xFF1E1E1E)
+private val AuraChipInactive = Color(0xFF232323)
 private val AuraNeonGreen = Color(0xFF39FF14)
 
 private val AuraTuneColorScheme = darkColorScheme(
@@ -72,6 +79,18 @@ private val AuraTuneColorScheme = darkColorScheme(
     onBackground = Color.White,
     onSurface = Color.White
 )
+
+private enum class LibraryFilter(val label: String) {
+    ALL("All"),
+    FAVORITES("Favourites"),
+    RECENT("Recent")
+}
+
+private enum class SortOption(val label: String) {
+    TITLE("Title"),
+    ARTIST("Artist"),
+    DURATION("Duration")
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +112,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AuraTunePlayerScreen() {
     val context = LocalContext.current
+    val libraryPrefs = remember { LibraryPrefs(context) }
+
     val requiredPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -106,6 +127,13 @@ private fun AuraTunePlayerScreen() {
         )
     }
     var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var favoriteIds by remember { mutableStateOf(libraryPrefs.loadFavorites()) }
+    var recentIds by remember { mutableStateOf(libraryPrefs.loadRecent()) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var activeSort by remember { mutableStateOf(SortOption.TITLE) }
+
     var currentIndex by remember { mutableIntStateOf(-1) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -174,6 +202,53 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    fun recordRecent(songId: Long) {
+        val updated = listOf(songId) + recentIds.filterNot { it == songId }
+        recentIds = updated
+        libraryPrefs.saveRecent(updated)
+    }
+
+    fun toggleFavorite(songId: Long) {
+        val updated = if (favoriteIds.contains(songId)) {
+            favoriteIds - songId
+        } else {
+            favoriteIds + songId
+        }
+        favoriteIds = updated
+        libraryPrefs.saveFavorites(updated)
+    }
+
+    val displayedSongs = remember(songs, searchQuery, activeFilter, activeSort, favoriteIds, recentIds) {
+        val filteredByTab = when (activeFilter) {
+            LibraryFilter.ALL -> songs
+            LibraryFilter.FAVORITES -> songs.filter { favoriteIds.contains(it.id) }
+            LibraryFilter.RECENT -> {
+                val byId = songs.associateBy { it.id }
+                recentIds.mapNotNull { byId[it] }
+            }
+        }
+
+        val query = searchQuery.trim()
+        val filteredBySearch = if (query.isEmpty()) {
+            filteredByTab
+        } else {
+            filteredByTab.filter {
+                it.title.contains(query, ignoreCase = true) ||
+                    it.artist.contains(query, ignoreCase = true)
+            }
+        }
+
+        if (activeFilter == LibraryFilter.RECENT) {
+            filteredBySearch
+        } else {
+            when (activeSort) {
+                SortOption.TITLE -> filteredBySearch.sortedBy { it.title.lowercase() }
+                SortOption.ARTIST -> filteredBySearch.sortedBy { it.artist.lowercase() }
+                SortOption.DURATION -> filteredBySearch.sortedByDescending { it.durationMs }
+            }
+        }
+    }
+
     val currentSong = songs.getOrNull(currentIndex)
     val effectiveDuration = if (totalDurationMs > 0L) {
         totalDurationMs
@@ -199,12 +274,12 @@ private fun AuraTunePlayerScreen() {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (hasPermission) "${songs.size} local songs" else "Permission required",
+                    text = if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission required",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.65f)
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 if (!hasPermission) {
                     Column(
@@ -231,34 +306,118 @@ private fun AuraTunePlayerScreen() {
                             )
                         }
                     }
-                } else if (songs.isEmpty()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "No music files found on this device.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White.copy(alpha = 0.7f)
-                        )
-                    }
                 } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
-                            SongRow(
-                                song = song,
-                                isCurrent = index == currentIndex,
-                                onClick = {
-                                    currentIndex = index
-                                    currentPositionMs = 0L
-                                    totalDurationMs = song.durationMs
-                                    exoPlayer.seekTo(index, 0L)
-                                    exoPlayer.play()
-                                }
+                    // Search bar
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search title or artist...",
+                                color = Color.White.copy(alpha = 0.45f)
                             )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AuraNeonGreen,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = AuraNeonGreen,
+                            focusedContainerColor = AuraCard,
+                            unfocusedContainerColor = AuraCard
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Library filter tabs
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibraryFilter.entries.forEach { filter ->
+                            AuraChip(
+                                label = filter.label,
+                                selected = activeFilter == filter,
+                                onClick = { activeFilter = filter }
+                            )
+                        }
+                    }
+
+                    // Sort chips (hidden on Recent so newest played stays on top)
+                    if (activeFilter != LibraryFilter.RECENT) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Sort:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.55f)
+                            )
+                            SortOption.entries.forEach { sort ->
+                                AuraChip(
+                                    label = sort.label,
+                                    selected = activeSort == sort,
+                                    onClick = { activeSort = sort }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (displayedSongs.isEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val emptyMessage = when {
+                                songs.isEmpty() -> "No music files found on this device."
+                                searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
+                                activeFilter == LibraryFilter.FAVORITES -> "Tap ♡ on a song to save it to Favourites."
+                                activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
+                                else -> "No songs to show."
+                            }
+                            Text(
+                                text = emptyMessage,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(displayedSongs, key = { it.id }) { song ->
+                                val queueIndex = songs.indexOfFirst { it.id == song.id }
+                                SongRow(
+                                    song = song,
+                                    isCurrent = queueIndex == currentIndex,
+                                    isFavorite = favoriteIds.contains(song.id),
+                                    onToggleFavorite = { toggleFavorite(song.id) },
+                                    onClick = {
+                                        if (queueIndex >= 0) {
+                                            currentIndex = queueIndex
+                                            currentPositionMs = 0L
+                                            totalDurationMs = song.durationMs
+                                            recordRecent(song.id)
+                                            exoPlayer.seekTo(queueIndex, 0L)
+                                            exoPlayer.play()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -287,6 +446,9 @@ private fun AuraTunePlayerScreen() {
                             if (exoPlayer.hasNextMediaItem()) {
                                 exoPlayer.seekToNextMediaItem()
                                 exoPlayer.play()
+                                songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
+                                    recordRecent(it.id)
+                                }
                             }
                         }
                     )
@@ -327,6 +489,9 @@ private fun AuraTunePlayerScreen() {
                         if (exoPlayer.hasPreviousMediaItem()) {
                             exoPlayer.seekToPreviousMediaItem()
                             exoPlayer.play()
+                            songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
+                                recordRecent(it.id)
+                            }
                         } else {
                             exoPlayer.seekTo(0L)
                         }
@@ -335,6 +500,9 @@ private fun AuraTunePlayerScreen() {
                         if (exoPlayer.hasNextMediaItem()) {
                             exoPlayer.seekToNextMediaItem()
                             exoPlayer.play()
+                            songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
+                                recordRecent(it.id)
+                            }
                         }
                     }
                 )
@@ -344,9 +512,33 @@ private fun AuraTunePlayerScreen() {
 }
 
 @Composable
+private fun AuraChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (selected) AuraNeonGreen else AuraChipInactive
+    val textColor = if (selected) Color.Black else Color.White.copy(alpha = 0.85f)
+
+    Text(
+        text = label,
+        color = textColor,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
+}
+
+@Composable
 private fun SongRow(
     song: Song,
     isCurrent: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit
 ) {
     val containerColor = if (isCurrent) Color(0xFF253322) else AuraCard
@@ -386,7 +578,16 @@ private fun SongRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = if (isFavorite) "♥" else "♡",
+            color = if (isFavorite) AuraNeonGreen else Color.White.copy(alpha = 0.55f),
+            fontSize = 20.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onToggleFavorite)
+                .padding(8.dp)
+        )
         Text(
             text = formatDuration(song.durationMs),
             style = MaterialTheme.typography.labelMedium,
