@@ -9,9 +9,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,17 +27,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -51,7 +54,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -60,7 +62,6 @@ import kotlinx.coroutines.delay
 
 private val AuraCharcoal = Color(0xFF121212)
 private val AuraCard = Color(0xFF1E1E1E)
-private val AuraPlayerSurface = Color(0xFF181818)
 private val AuraNeonGreen = Color(0xFF39FF14)
 
 private val AuraTuneColorScheme = darkColorScheme(
@@ -109,6 +110,7 @@ private fun AuraTunePlayerScreen() {
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var totalDurationMs by remember { mutableLongStateOf(0L) }
+    var showFullScreen by remember { mutableStateOf(false) }
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build()
@@ -173,126 +175,170 @@ private fun AuraTunePlayerScreen() {
     }
 
     val currentSong = songs.getOrNull(currentIndex)
+    val effectiveDuration = if (totalDurationMs > 0L) {
+        totalDurationMs
+    } else {
+        currentSong?.durationMs?.coerceAtLeast(1L) ?: 1L
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .fillMaxSize()
+                .safeDrawingPadding()
         ) {
-            Text(
-                text = "AuraTune",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = if (hasPermission) "${songs.size} local songs" else "Permission required",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.65f)
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "AuraTune",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (hasPermission) "${songs.size} local songs" else "Permission required",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.65f)
+                )
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-            if (!hasPermission) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Allow access to your audio files to show your music library.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = { permissionLauncher.launch(requiredPermission) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AuraNeonGreen,
-                            contentColor = Color.Black
-                        )
+                if (!hasPermission) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Allow Music Access",
-                            fontWeight = FontWeight.SemiBold
+                            text = "Allow access to your audio files to show your music library.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = { permissionLauncher.launch(requiredPermission) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AuraNeonGreen,
+                                contentColor = Color.Black
+                            )
+                        ) {
+                            Text(
+                                text = "Allow Music Access",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (songs.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No music files found on this device.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.7f)
                         )
                     }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                            SongRow(
+                                song = song,
+                                isCurrent = index == currentIndex,
+                                onClick = {
+                                    currentIndex = index
+                                    currentPositionMs = 0L
+                                    totalDurationMs = song.durationMs
+                                    exoPlayer.seekTo(index, 0L)
+                                    exoPlayer.play()
+                                }
+                            )
+                        }
+                    }
                 }
-            } else if (songs.isEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No music files found on this device.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.7f)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
-                        SongRow(
-                            song = song,
-                            isCurrent = index == currentIndex,
-                            onClick = {
-                                currentIndex = index
-                                currentPositionMs = 0L
-                                totalDurationMs = song.durationMs
-                                exoPlayer.seekTo(index, 0L)
+            }
+
+            AnimatedVisibility(
+                visible = currentSong != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                currentSong?.let { song ->
+                    MiniPlayerBar(
+                        song = song,
+                        isPlaying = isPlaying,
+                        positionMs = currentPositionMs.coerceAtMost(effectiveDuration),
+                        durationMs = effectiveDuration,
+                        onOpenFullScreen = { showFullScreen = true },
+                        onTogglePlayPause = {
+                            if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                            } else {
                                 exoPlayer.play()
                             }
-                        )
-                    }
+                        },
+                        onNext = {
+                            if (exoPlayer.hasNextMediaItem()) {
+                                exoPlayer.seekToNextMediaItem()
+                                exoPlayer.play()
+                            }
+                        }
+                    )
                 }
             }
         }
 
-        if (currentSong != null) {
-            val effectiveDuration = if (totalDurationMs > 0L) {
-                totalDurationMs
-            } else {
-                currentSong.durationMs.coerceAtLeast(1L)
+        AnimatedVisibility(
+            visible = showFullScreen && currentSong != null,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(durationMillis = 300)
+            ) + fadeIn(animationSpec = tween(durationMillis = 250)),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 260)
+            ) + fadeOut(animationSpec = tween(durationMillis = 200))
+        ) {
+            currentSong?.let { song ->
+                FullScreenNowPlaying(
+                    song = song,
+                    isPlaying = isPlaying,
+                    positionMs = currentPositionMs.coerceAtMost(effectiveDuration),
+                    durationMs = effectiveDuration,
+                    onClose = { showFullScreen = false },
+                    onSeek = { targetMs ->
+                        currentPositionMs = targetMs
+                        exoPlayer.seekTo(targetMs)
+                    },
+                    onTogglePlayPause = {
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            exoPlayer.play()
+                        }
+                    },
+                    onPrevious = {
+                        if (exoPlayer.hasPreviousMediaItem()) {
+                            exoPlayer.seekToPreviousMediaItem()
+                            exoPlayer.play()
+                        } else {
+                            exoPlayer.seekTo(0L)
+                        }
+                    },
+                    onNext = {
+                        if (exoPlayer.hasNextMediaItem()) {
+                            exoPlayer.seekToNextMediaItem()
+                            exoPlayer.play()
+                        }
+                    }
+                )
             }
-            PlayerBar(
-                song = currentSong,
-                isPlaying = isPlaying,
-                positionMs = currentPositionMs.coerceAtMost(effectiveDuration),
-                durationMs = effectiveDuration,
-                onSeek = { targetMs ->
-                    currentPositionMs = targetMs
-                    exoPlayer.seekTo(targetMs)
-                },
-                onTogglePlayPause = {
-                    if (exoPlayer.isPlaying) {
-                        exoPlayer.pause()
-                    } else {
-                        exoPlayer.play()
-                    }
-                },
-                onPrevious = {
-                    if (exoPlayer.hasPreviousMediaItem()) {
-                        exoPlayer.seekToPreviousMediaItem()
-                        exoPlayer.play()
-                    } else {
-                        exoPlayer.seekTo(0L)
-                    }
-                },
-                onNext = {
-                    if (exoPlayer.hasNextMediaItem()) {
-                        exoPlayer.seekToNextMediaItem()
-                        exoPlayer.play()
-                    }
-                }
-            )
         }
     }
 }
@@ -346,131 +392,5 @@ private fun SongRow(
             style = MaterialTheme.typography.labelMedium,
             color = AuraNeonGreen
         )
-    }
-}
-
-@Composable
-private fun PlayerBar(
-    song: Song,
-    isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    onSeek: (Long) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(AuraPlayerSurface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AlbumArt(
-                contentUri = song.contentUri,
-                albumArtUri = song.albumArtUri,
-                size = 52.dp,
-                cornerRadius = 10.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Slider(
-            value = positionMs.toFloat(),
-            onValueChange = { onSeek(it.toLong()) },
-            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-            colors = SliderDefaults.colors(
-                thumbColor = AuraNeonGreen,
-                activeTrackColor = AuraNeonGreen,
-                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-            )
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = formatDuration(positionMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.65f)
-            )
-            Text(
-                text = formatDuration(durationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.65f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "|◀",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onPrevious)
-                    .padding(14.dp)
-            )
-
-            Surface(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onTogglePlayPause),
-                color = AuraNeonGreen,
-                shape = CircleShape
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = if (isPlaying) "II" else "▶",
-                        color = Color.Black,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-
-            Text(
-                text = "▶|",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onNext)
-                    .padding(14.dp)
-            )
-        }
     }
 }
