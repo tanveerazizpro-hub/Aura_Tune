@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -83,7 +85,8 @@ private val AuraTuneColorScheme = darkColorScheme(
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
     FAVORITES("Favourites"),
-    RECENT("Recent")
+    RECENT("Recent"),
+    PLAYLISTS("Playlists")
 }
 
 private enum class SortOption(val label: String) {
@@ -129,6 +132,12 @@ private fun AuraTunePlayerScreen() {
     var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var favoriteIds by remember { mutableStateOf(libraryPrefs.loadFavorites()) }
     var recentIds by remember { mutableStateOf(libraryPrefs.loadRecent()) }
+    var playlists by remember { mutableStateOf(libraryPrefs.loadPlaylists()) }
+    var selectedPlaylistName by remember { mutableStateOf<String?>(playlists.keys.firstOrNull()) }
+
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var songForPlaylistDialog by remember { mutableStateOf<Song?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -218,13 +227,58 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.saveFavorites(updated)
     }
 
-    val displayedSongs = remember(songs, searchQuery, activeFilter, activeSort, favoriteIds, recentIds) {
+    fun createPlaylist(rawName: String) {
+        val cleanName = rawName.replace(";", " ").replace("|", " ").trim()
+        if (cleanName.isNotEmpty() && !playlists.containsKey(cleanName)) {
+            val updated = LinkedHashMap(playlists)
+            updated[cleanName] = emptySet()
+            playlists = updated
+            selectedPlaylistName = cleanName
+            libraryPrefs.savePlaylists(updated)
+        }
+    }
+
+    fun deletePlaylist(name: String) {
+        val updated = LinkedHashMap(playlists)
+        updated.remove(name)
+        playlists = updated
+        selectedPlaylistName = updated.keys.firstOrNull()
+        libraryPrefs.savePlaylists(updated)
+    }
+
+    fun toggleSongInPlaylist(playlistName: String, songId: Long) {
+        val currentSet = playlists[playlistName] ?: return
+        val updatedSet = if (currentSet.contains(songId)) {
+            currentSet - songId
+        } else {
+            currentSet + songId
+        }
+        val updated = LinkedHashMap(playlists)
+        updated[playlistName] = updatedSet
+        playlists = updated
+        libraryPrefs.savePlaylists(updated)
+    }
+
+    val displayedSongs = remember(
+        songs,
+        searchQuery,
+        activeFilter,
+        activeSort,
+        favoriteIds,
+        recentIds,
+        playlists,
+        selectedPlaylistName
+    ) {
         val filteredByTab = when (activeFilter) {
             LibraryFilter.ALL -> songs
             LibraryFilter.FAVORITES -> songs.filter { favoriteIds.contains(it.id) }
             LibraryFilter.RECENT -> {
                 val byId = songs.associateBy { it.id }
                 recentIds.mapNotNull { byId[it] }
+            }
+            LibraryFilter.PLAYLISTS -> {
+                val activeIds = selectedPlaylistName?.let { playlists[it] }.orEmpty()
+                songs.filter { activeIds.contains(it.id) }
             }
         }
 
@@ -349,6 +403,48 @@ private fun AuraTunePlayerScreen() {
                         }
                     }
 
+                    // Playlist selector row
+                    if (activeFilter == LibraryFilter.PLAYLISTS) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AuraChip(
+                                label = "+ New",
+                                selected = false,
+                                onClick = {
+                                    newPlaylistName = ""
+                                    showCreatePlaylistDialog = true
+                                }
+                            )
+                            playlists.keys.forEach { name ->
+                                val count = playlists[name]?.size ?: 0
+                                AuraChip(
+                                    label = "$name ($count)",
+                                    selected = selectedPlaylistName == name,
+                                    onClick = { selectedPlaylistName = name }
+                                )
+                            }
+                            selectedPlaylistName?.let { activeName ->
+                                Text(
+                                    text = "Delete",
+                                    color = Color(0xFFFF6B6B),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF2B1C1C))
+                                        .clickable { deletePlaylist(activeName) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
                     // Sort chips (hidden on Recent so newest played stays on top)
                     if (activeFilter != LibraryFilter.RECENT) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -387,6 +483,10 @@ private fun AuraTunePlayerScreen() {
                                 searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
                                 activeFilter == LibraryFilter.FAVORITES -> "Tap ♡ on a song to save it to Favourites."
                                 activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
+                                activeFilter == LibraryFilter.PLAYLISTS && playlists.isEmpty() ->
+                                    "Tap + New to create your first playlist."
+                                activeFilter == LibraryFilter.PLAYLISTS ->
+                                    "Tap + on any song in All to add it here."
                                 else -> "No songs to show."
                             }
                             Text(
@@ -406,6 +506,7 @@ private fun AuraTunePlayerScreen() {
                                     isCurrent = queueIndex == currentIndex,
                                     isFavorite = favoriteIds.contains(song.id),
                                     onToggleFavorite = { toggleFavorite(song.id) },
+                                    onAddToPlaylist = { songForPlaylistDialog = song },
                                     onClick = {
                                         if (queueIndex >= 0) {
                                             currentIndex = queueIndex
@@ -508,6 +609,120 @@ private fun AuraTunePlayerScreen() {
                 )
             }
         }
+
+        if (showCreatePlaylistDialog) {
+            AlertDialog(
+                onDismissRequest = { showCreatePlaylistDialog = false },
+                containerColor = AuraCard,
+                title = {
+                    Text(text = "New Playlist", color = Color.White, fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Playlist name", color = Color.White.copy(alpha = 0.45f)) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AuraNeonGreen,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = AuraNeonGreen
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            createPlaylist(newPlaylistName)
+                            showCreatePlaylistDialog = false
+                        }
+                    ) {
+                        Text("Create", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreatePlaylistDialog = false }) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                    }
+                }
+            )
+        }
+
+        songForPlaylistDialog?.let { targetSong ->
+            AlertDialog(
+                onDismissRequest = { songForPlaylistDialog = null },
+                containerColor = AuraCard,
+                title = {
+                    Text(
+                        text = "Add to Playlist",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = targetSong.title,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (playlists.isEmpty()) {
+                            Text(
+                                text = "No playlists yet. Create one first.",
+                                color = Color.White.copy(alpha = 0.55f)
+                            )
+                        } else {
+                            playlists.forEach { (name, ids) ->
+                                val isInPlaylist = ids.contains(targetSong.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isInPlaylist) Color(0xFF253322) else AuraCharcoal
+                                        )
+                                        .clickable { toggleSongInPlaylist(name, targetSong.id) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = name,
+                                        color = if (isInPlaylist) AuraNeonGreen else Color.White,
+                                        fontWeight = if (isInPlaylist) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = if (isInPlaylist) "✓" else "+",
+                                        color = if (isInPlaylist) AuraNeonGreen else Color.White.copy(alpha = 0.6f),
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            songForPlaylistDialog = null
+                            newPlaylistName = ""
+                            showCreatePlaylistDialog = true
+                        }
+                    ) {
+                        Text("+ New", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { songForPlaylistDialog = null }) {
+                        Text("Done", color = Color.White.copy(alpha = 0.8f))
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -539,6 +754,7 @@ private fun SongRow(
     isCurrent: Boolean,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onClick: () -> Unit
 ) {
     val containerColor = if (isCurrent) Color(0xFF253322) else AuraCard
@@ -578,7 +794,16 @@ private fun SongRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "+",
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onAddToPlaylist)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
         Text(
             text = if (isFavorite) "♥" else "♡",
             color = if (isFavorite) AuraNeonGreen else Color.White.copy(alpha = 0.55f),
@@ -586,8 +811,9 @@ private fun SongRow(
             modifier = Modifier
                 .clip(CircleShape)
                 .clickable(onClick = onToggleFavorite)
-                .padding(8.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         )
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = formatDuration(song.durationMs),
             style = MaterialTheme.typography.labelMedium,
