@@ -3,6 +3,7 @@ package com.auratune.app
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -152,12 +153,14 @@ private fun AuraTunePlayerScreen() {
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var activeSort by remember { mutableStateOf(SortOption.TITLE) }
 
-    // YT Music search state
+    // YT Music state
     var ytQuery by remember { mutableStateOf("") }
     var ytResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var ytLoading by remember { mutableStateOf(false) }
+    var ytResolvingId by remember { mutableStateOf<String?>(null) }
     var ytError by remember { mutableStateOf<String?>(null) }
     var ytStatusMessage by remember { mutableStateOf<String?>(null) }
+    var activeOnlineSong by remember { mutableStateOf<Song?>(null) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -238,7 +241,7 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    LaunchedEffect(controller, isPlaying, currentIndex) {
+    LaunchedEffect(controller, isPlaying, currentIndex, activeOnlineSong) {
         val activeController = controller ?: return@LaunchedEffect
         while (isPlaying) {
             currentPositionMs = activeController.currentPosition.coerceAtLeast(0L)
@@ -261,7 +264,7 @@ private fun AuraTunePlayerScreen() {
         if (hasPermission) {
             val loadedSongs = loadLocalSongs(context)
             songs = loadedSongs
-            if (loadedSongs.isNotEmpty() && activeController.mediaItemCount == 0) {
+            if (loadedSongs.isNotEmpty() && activeController.mediaItemCount == 0 && activeOnlineSong == null) {
                 val mediaItems = loadedSongs.map { song ->
                     val metadata = MediaMetadata.Builder()
                         .setTitle(song.title)
@@ -276,7 +279,7 @@ private fun AuraTunePlayerScreen() {
                 }
                 activeController.setMediaItems(mediaItems)
                 activeController.prepare()
-            } else if (loadedSongs.isNotEmpty() && activeController.mediaItemCount > 0) {
+            } else if (loadedSongs.isNotEmpty() && activeController.mediaItemCount > 0 && activeOnlineSong == null) {
                 currentIndex = activeController.currentMediaItemIndex
             }
         }
@@ -351,6 +354,66 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    fun playYtSong(song: YtSong) {
+        val activeController = controller ?: return
+        scope.launch {
+            ytResolvingId = song.id
+            ytError = null
+            ytStatusMessage = "Loading stream for \"${song.title}\"..."
+            try {
+                val stream = YouTubeMusicClient.resolveStream(song.id)
+                if (stream == null) {
+                    ytStatusMessage = null
+                    ytError = "Could not extract audio stream for \"${song.title}\"."
+                    return@launch
+                }
+
+                if (stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
+                    ytStatusMessage = null
+                    ytError = "Stream returned SABR format (sabr://), which ExoPlayer cannot play directly."
+                    return@launch
+                }
+
+                StreamHeaders.currentHeaders = stream.headers
+
+                val streamUri = Uri.parse(stream.audioUrl)
+                val artUri = song.thumbnailUrl?.let { Uri.parse(it) }
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(song.title)
+                    .setArtist(song.artist)
+                    .setArtworkUri(artUri)
+                    .build()
+
+                val mediaItem = MediaItem.Builder()
+                    .setMediaId("yt:${song.id}")
+                    .setUri(streamUri)
+                    .setMediaMetadata(metadata)
+                    .build()
+
+                activeOnlineSong = Song(
+                    id = -kotlin.math.abs(song.id.hashCode().toLong()),
+                    title = song.title,
+                    artist = song.artist,
+                    durationMs = song.durationMs,
+                    contentUri = streamUri,
+                    albumArtUri = artUri
+                )
+                currentPositionMs = 0L
+                totalDurationMs = song.durationMs
+
+                activeController.setMediaItem(mediaItem)
+                activeController.prepare()
+                activeController.play()
+                ytStatusMessage = "Playing \"${song.title}\""
+            } catch (e: Exception) {
+                ytStatusMessage = null
+                ytError = "Stream failed: ${e.message ?: "Unknown error"}"
+            } finally {
+                ytResolvingId = null
+            }
+        }
+    }
+
     val displayedSongs = remember(
         songs,
         searchQuery,
@@ -396,7 +459,7 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    val currentSong = songs.getOrNull(currentIndex)
+    val currentSong = activeOnlineSong ?: songs.getOrNull(currentIndex)
     val effectiveDuration = if (totalDurationMs > 0L) {
         totalDurationMs
     } else {
@@ -432,7 +495,6 @@ private fun AuraTunePlayerScreen() {
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Filter tabs always visible so you can use YT Music even without local files
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -503,6 +565,15 @@ private fun AuraTunePlayerScreen() {
                         )
                     }
 
+                    ytError?.let { err ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFF8A8A)
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
 
                     when {
@@ -517,20 +588,6 @@ private fun AuraTunePlayerScreen() {
                                 Text(
                                     text = "Searching YouTube Music...",
                                     color = Color.White.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
-
-                        ytError != null -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = ytError.orEmpty(),
-                                    color = Color(0xFFFF8A8A),
-                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             }
                         }
@@ -556,9 +613,8 @@ private fun AuraTunePlayerScreen() {
                                 items(ytResults, key = { it.id }) { song ->
                                     YtSongRow(
                                         song = song,
-                                        onClick = {
-                                            ytStatusMessage = "Found \"${song.title}\" (ID: ${song.id}). Streaming hooks up in Step 4!"
-                                        }
+                                        isLoading = ytResolvingId == song.id,
+                                        onClick = { playYtSong(song) }
                                     )
                                 }
                             }
@@ -711,18 +767,37 @@ private fun AuraTunePlayerScreen() {
                                 val queueIndex = songs.indexOfFirst { it.id == song.id }
                                 SongRow(
                                     song = song,
-                                    isCurrent = queueIndex == currentIndex,
+                                    isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
                                     isFavorite = favoriteIds.contains(song.id),
                                     onToggleFavorite = { toggleFavorite(song.id) },
                                     onAddToPlaylist = { songForPlaylistDialog = song },
                                     onClick = {
                                         val activeController = controller
                                         if (activeController != null && queueIndex >= 0) {
+                                            if (activeOnlineSong != null) {
+                                                activeOnlineSong = null
+                                                StreamHeaders.currentHeaders = emptyMap()
+                                                val mediaItems = songs.map { localSong ->
+                                                    val metadata = MediaMetadata.Builder()
+                                                        .setTitle(localSong.title)
+                                                        .setArtist(localSong.artist)
+                                                        .setArtworkUri(localSong.albumArtUri)
+                                                        .build()
+                                                    MediaItem.Builder()
+                                                        .setMediaId(localSong.id.toString())
+                                                        .setUri(localSong.contentUri)
+                                                        .setMediaMetadata(metadata)
+                                                        .build()
+                                                }
+                                                activeController.setMediaItems(mediaItems, queueIndex, 0L)
+                                                activeController.prepare()
+                                            } else {
+                                                activeController.seekTo(queueIndex, 0L)
+                                            }
                                             currentIndex = queueIndex
                                             currentPositionMs = 0L
                                             totalDurationMs = song.durationMs
                                             recordRecent(song.id)
-                                            activeController.seekTo(queueIndex, 0L)
                                             activeController.play()
                                         }
                                     }
@@ -759,8 +834,10 @@ private fun AuraTunePlayerScreen() {
                                 if (activeController.hasNextMediaItem()) {
                                     activeController.seekToNextMediaItem()
                                     activeController.play()
-                                    songs.getOrNull(activeController.currentMediaItemIndex)?.let {
-                                        recordRecent(it.id)
+                                    if (activeOnlineSong == null) {
+                                        songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                            recordRecent(it.id)
+                                        }
                                     }
                                 }
                             }
@@ -806,8 +883,10 @@ private fun AuraTunePlayerScreen() {
                             if (activeController.hasPreviousMediaItem()) {
                                 activeController.seekToPreviousMediaItem()
                                 activeController.play()
-                                songs.getOrNull(activeController.currentMediaItemIndex)?.let {
-                                    recordRecent(it.id)
+                                if (activeOnlineSong == null) {
+                                    songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                        recordRecent(it.id)
+                                    }
                                 }
                             } else {
                                 activeController.seekTo(0L)
@@ -819,8 +898,10 @@ private fun AuraTunePlayerScreen() {
                             if (activeController.hasNextMediaItem()) {
                                 activeController.seekToNextMediaItem()
                                 activeController.play()
-                                songs.getOrNull(activeController.currentMediaItemIndex)?.let {
-                                    recordRecent(it.id)
+                                if (activeOnlineSong == null) {
+                                    songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                        recordRecent(it.id)
+                                    }
                                 }
                             }
                         }
@@ -970,6 +1051,7 @@ private fun AuraChip(
 @Composable
 private fun YtSongRow(
     song: YtSong,
+    isLoading: Boolean,
     onClick: () -> Unit
 ) {
     Row(
@@ -977,7 +1059,7 @@ private fun YtSongRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(AuraCard)
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isLoading, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -988,11 +1070,19 @@ private fun YtSongRow(
                 .background(Color(0xFF282828)),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "♪",
-                color = AuraNeonGreen,
-                fontSize = 20.sp
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = AuraNeonGreen,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Text(
+                    text = "♪",
+                    color = AuraNeonGreen,
+                    fontSize = 20.sp
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
