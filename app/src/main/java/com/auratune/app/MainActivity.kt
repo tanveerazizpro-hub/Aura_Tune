@@ -79,7 +79,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -87,9 +86,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-private val AuraCharcoal = Color(0xFF0B0D0C)
+private val AuraCharcoal = Color(0xFF070908)
 private val AuraCard = Color(0xFF171C18)
-private val AuraChipInactive = Color(0xFF1F2520)
 private val AuraNeonGreen = Color(0xFF39FF14)
 
 private val AuraTuneColorScheme = darkColorScheme(
@@ -610,28 +608,38 @@ private fun AuraTunePlayerScreen() {
                 .hazeSource(hazeState)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF132616), Color(0xFF0E1412), AuraCharcoal)
+                        colors = listOf(Color(0xFF142E18), Color(0xFF0C1816), AuraCharcoal)
                     )
                 )
         ) {
-            // Subtle ambient orbs so glass refraction visibly shifts as content moves
+            // Vivid ambient orbs so refraction & chromatic edge dispersion visibly dance underneath glass
             Box(
                 modifier = Modifier
-                    .size(260.dp)
+                    .size(300.dp)
                     .align(Alignment.TopEnd)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(AuraNeonGreen.copy(alpha = 0.14f), Color.Transparent)
+                            colors = listOf(AuraNeonGreen.copy(alpha = 0.22f), Color.Transparent)
                         )
                     )
             )
             Box(
                 modifier = Modifier
-                    .size(240.dp)
+                    .size(280.dp)
                     .align(Alignment.BottomStart)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(Color(0xFF1DB954).copy(alpha = 0.10f), Color.Transparent)
+                            colors = listOf(Color(0xFF00D4FF).copy(alpha = 0.14f), Color.Transparent)
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(260.dp)
+                    .align(Alignment.BottomEnd)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(AuraNeonGreen.copy(alpha = 0.14f), Color.Transparent)
                         )
                     )
             )
@@ -668,21 +676,37 @@ private fun AuraTunePlayerScreen() {
                                 MainTab.LIBRARY -> if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission needed"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = AuraNeonGreen.copy(alpha = 0.85f),
+                            color = AuraNeonGreen.copy(alpha = 0.9f),
                             fontWeight = FontWeight.Medium
                         )
                     }
 
                     if (activeMainTab == MainTab.FOR_YOU) {
+                        val refreshShape = RoundedCornerShape(50)
                         Text(
                             text = if (forYouLoading) "Updating..." else "↻ Refresh",
-                            color = if (forYouLoading) Color.White.copy(alpha = 0.5f) else AuraNeonGreen,
+                            color = if (forYouLoading) Color.White.copy(alpha = 0.55f) else AuraNeonGreen,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                                .hazeGlass(
+                                    input = HazeInput.Sources(hazeState),
+                                    style = glossyLiquidGlassStyle(
+                                        shape = refreshShape,
+                                        tintColor = Color.White.copy(alpha = 0.06f)
+                                    )
+                                )
+                                .clip(refreshShape)
+                                .border(
+                                    width = 0.8.dp,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.40f),
+                                            Color.White.copy(alpha = 0.12f)
+                                        )
+                                    ),
+                                    shape = refreshShape
+                                )
                                 .clickable(enabled = !forYouLoading) {
                                     loadForYouFeed(selectedMood, refreshSeed = true)
                                 }
@@ -756,12 +780,12 @@ private fun AuraTunePlayerScreen() {
                                     shape = RoundedCornerShape(16.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = AuraNeonGreen,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White,
                                         cursorColor = AuraNeonGreen,
-                                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
-                                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f)
+                                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
                                     ),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -913,12 +937,12 @@ private fun AuraTunePlayerScreen() {
                                     shape = RoundedCornerShape(16.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = AuraNeonGreen,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White,
                                         cursorColor = AuraNeonGreen,
-                                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
-                                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f)
+                                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1069,7 +1093,7 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
-        // Floating Liquid Glass bottom dock (Mini-Player + Navigation Pill)
+        // Floating high-gloss Liquid Glass bottom dock (Mini-Player + Navigation Pill)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1309,20 +1333,39 @@ private fun LiquidGlassNavBar(
     hazeState: HazeState,
     onSelectTab: (MainTab) -> Unit
 ) {
-    val pillShape = RoundedCornerShape(30.dp)
+    val pillShape = RoundedCornerShape(32.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .hazeGlass(
                 input = HazeInput.Sources(hazeState),
-                style = GlassStyle.regular.then {
-                    tint(Color(0xFF0E1410).copy(alpha = 0.44f))
-                    shape(pillShape)
-                }
+                style = glossyLiquidGlassStyle(
+                    shape = pillShape,
+                    tintColor = Color(0xFF101C13).copy(alpha = 0.28f)
+                )
             )
             .clip(pillShape)
-            .border(0.8.dp, Color.White.copy(alpha = 0.16f), pillShape)
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.45f),
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.24f)
+                    )
+                ),
+                shape = pillShape
+            )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.10f)
+                    )
+                )
+            )
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
@@ -1334,7 +1377,29 @@ private fun LiquidGlassNavBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(
-                        if (selected) AuraNeonGreen.copy(alpha = 0.18f) else Color.Transparent
+                        if (selected) {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    AuraNeonGreen.copy(alpha = 0.28f),
+                                    AuraNeonGreen.copy(alpha = 0.14f)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Transparent)
+                            )
+                        }
+                    )
+                    .then(
+                        if (selected) {
+                            Modifier.border(
+                                width = 0.7.dp,
+                                color = AuraNeonGreen.copy(alpha = 0.42f),
+                                shape = RoundedCornerShape(24.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                     .clickable { onSelectTab(tab) }
                     .padding(vertical = 8.dp),
@@ -1343,13 +1408,13 @@ private fun LiquidGlassNavBar(
                 Text(
                     text = tab.icon,
                     fontSize = 18.sp,
-                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.72f),
+                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.80f),
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = tab.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.72f),
+                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.80f),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
             }
@@ -1453,12 +1518,13 @@ private fun ForYouSection(
 
         errorMessage?.let { err ->
             item {
+                val shape = RoundedCornerShape(16.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .clip(shape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), shape)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1487,7 +1553,7 @@ private fun ForYouSection(
                         Text(
                             text = basisLabel,
                             style = MaterialTheme.typography.bodySmall,
-                            color = AuraNeonGreen.copy(alpha = 0.85f)
+                            color = AuraNeonGreen.copy(alpha = 0.88f)
                         )
                     }
                     LazyRow(
@@ -1532,12 +1598,28 @@ private fun QuickPickCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier = modifier
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(0.7.dp, Color.White.copy(alpha = 0.12f), shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.06f)
+                    )
+                )
+            )
+            .border(
+                width = 0.8.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.10f)
+                    )
+                ),
+                shape = shape
+            )
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1549,7 +1631,7 @@ private fun QuickPickCard(
             RemoteAlbumArt(
                 url = song.thumbnailUrl,
                 size = 52.dp,
-                cornerRadius = 12.dp
+                cornerRadius = 14.dp
             )
             if (isLoading) {
                 CircularProgressIndicator(
@@ -1578,13 +1660,29 @@ private fun ForYouPosterCard(
     isLoading: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .width(140.dp)
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(0.7.dp, Color.White.copy(alpha = 0.12f), shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.05f)
+                    )
+                )
+            )
+            .border(
+                width = 0.8.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.32f),
+                        Color.White.copy(alpha = 0.10f)
+                    )
+                ),
+                shape = shape
+            )
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(10.dp)
     ) {
@@ -1617,7 +1715,7 @@ private fun ForYouPosterCard(
         Text(
             text = song.artist,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.65f),
+            color = Color.White.copy(alpha = 0.68f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1631,9 +1729,21 @@ private fun AuraChip(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
-    val bgColor = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.08f)
-    val textColor = if (selected) Color.Black else Color.White.copy(alpha = 0.88f)
-    val borderColor = if (selected) Color.Transparent else Color.White.copy(alpha = 0.14f)
+    val bgBrush = if (selected) {
+        Brush.verticalGradient(listOf(AuraNeonGreen, Color(0xFF28CC0E)))
+    } else {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f))
+        )
+    }
+    val textColor = if (selected) Color.Black else Color.White.copy(alpha = 0.90f)
+    val borderBrush = if (selected) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent))
+    } else {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.10f))
+        )
+    }
 
     Text(
         text = label,
@@ -1642,8 +1752,8 @@ private fun AuraChip(
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier
             .clip(shape)
-            .background(bgColor)
-            .border(0.7.dp, borderColor, shape)
+            .background(bgBrush)
+            .border(0.75.dp, borderBrush, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     )
@@ -1660,8 +1770,24 @@ private fun OnlineAudioRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(0.7.dp, Color.White.copy(alpha = 0.10f), shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.12f),
+                        Color.White.copy(alpha = 0.05f)
+                    )
+                )
+            )
+            .border(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = shape
+            )
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1696,7 +1822,7 @@ private fun OnlineAudioRow(
             Text(
                 text = song.artist,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.68f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1720,16 +1846,32 @@ private fun SongRow(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
-    val containerColor = if (isCurrent) AuraNeonGreen.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f)
-    val borderColor = if (isCurrent) AuraNeonGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f)
+    val bgBrush = if (isCurrent) {
+        Brush.verticalGradient(
+            listOf(AuraNeonGreen.copy(alpha = 0.24f), AuraNeonGreen.copy(alpha = 0.10f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.05f))
+        )
+    }
+    val borderBrush = if (isCurrent) {
+        Brush.verticalGradient(
+            listOf(AuraNeonGreen.copy(alpha = 0.65f), AuraNeonGreen.copy(alpha = 0.25f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+        )
+    }
     val titleColor = if (isCurrent) AuraNeonGreen else Color.White
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(containerColor)
-            .border(0.7.dp, borderColor, shape)
+            .background(bgBrush)
+            .border(0.75.dp, borderBrush, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1754,14 +1896,14 @@ private fun SongRow(
             Text(
                 text = song.artist,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.68f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Text(
             text = "+",
-            color = Color.White.copy(alpha = 0.7f),
+            color = Color.White.copy(alpha = 0.75f),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
@@ -1771,7 +1913,7 @@ private fun SongRow(
         )
         Text(
             text = if (isFavorite) "♥" else "♡",
-            color = if (isFavorite) AuraNeonGreen else Color.White.copy(alpha = 0.55f),
+            color = if (isFavorite) AuraNeonGreen else Color.White.copy(alpha = 0.58f),
             fontSize = 20.sp,
             modifier = Modifier
                 .clip(CircleShape)
