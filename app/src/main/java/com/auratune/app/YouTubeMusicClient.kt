@@ -119,7 +119,8 @@ object YouTubeMusicClient {
     suspend fun resolveStream(videoId: String): YtStream? = withContext(Dispatchers.IO) {
         val stream = extractor.extract(
             videoId = videoId,
-            hints = ContentHints(wantVideo = false),
+            hints = ContentHints(wantVideo = false)
+                .withStreamCapabilities(allowHls = false, allowSabr = false),
             audioQuality = AudioQuality.HIGH
         ) ?: return@withContext null
 
@@ -132,7 +133,8 @@ object YouTubeMusicClient {
     suspend fun resolveVideoStream(videoId: String): YtVideoStream? = withContext(Dispatchers.IO) {
         val stream = extractor.extract(
             videoId = videoId,
-            hints = ContentHints(wantVideo = true),
+            hints = ContentHints(wantVideo = true)
+                .withStreamCapabilities(allowHls = false, allowSabr = false),
             audioQuality = AudioQuality.HIGH
         ) ?: return@withContext null
 
