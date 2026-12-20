@@ -117,31 +117,66 @@ object YouTubeMusicClient {
     }
 
     suspend fun resolveStream(videoId: String): YtStream? = withContext(Dispatchers.IO) {
-        val stream = extractor.extract(
-            videoId = videoId,
-            hints = ContentHints(wantVideo = false)
+        val attempts = listOf(
+            ContentHints(wantVideo = false)
                 .withStreamCapabilities(allowHls = false, allowSabr = false),
-            audioQuality = AudioQuality.HIGH
-        ) ?: return@withContext null
-
-        YtStream(
-            audioUrl = stream.audioUrl,
-            headers = stream.headers
+            ContentHints(wantVideo = false)
+                .withStreamCapabilities(allowHls = true, allowSabr = false),
+            ContentHints(wantVideo = false)
+                .withStreamCapabilities(allowHls = true, allowSabr = false, allowProgressive = true)
         )
+
+        for (hints in attempts) {
+            val stream = try {
+                extractor.extract(
+                    videoId = videoId,
+                    hints = hints,
+                    audioQuality = AudioQuality.HIGH
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (stream != null && !stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
+                return@withContext YtStream(
+                    audioUrl = stream.audioUrl,
+                    headers = stream.headers
+                )
+            }
+        }
+        null
     }
 
     suspend fun resolveVideoStream(videoId: String): YtVideoStream? = withContext(Dispatchers.IO) {
-        val stream = extractor.extract(
-            videoId = videoId,
-            hints = ContentHints(wantVideo = true)
+        val attempts = listOf(
+            ContentHints(wantVideo = true)
                 .withStreamCapabilities(allowHls = false, allowSabr = false),
-            audioQuality = AudioQuality.HIGH
-        ) ?: return@withContext null
-
-        YtVideoStream(
-            audioUrl = stream.audioUrl,
-            videoUrl = stream.videoUrl,
-            headers = stream.headers
+            ContentHints(wantVideo = true)
+                .withStreamCapabilities(allowHls = true, allowSabr = false),
+            ContentHints(wantVideo = false)
+                .withStreamCapabilities(allowHls = false, allowSabr = false, allowProgressive = true)
         )
+
+        for (hints in attempts) {
+            val stream = try {
+                extractor.extract(
+                    videoId = videoId,
+                    hints = hints,
+                    audioQuality = AudioQuality.HIGH
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (stream != null &&
+                !stream.audioUrl.startsWith("sabr://", ignoreCase = true) &&
+                stream.videoUrl?.startsWith("sabr://", ignoreCase = true) != true
+            ) {
+                return@withContext YtVideoStream(
+                    audioUrl = stream.audioUrl,
+                    videoUrl = stream.videoUrl,
+                    headers = stream.headers
+                )
+            }
+        }
+        null
     }
 }
