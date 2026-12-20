@@ -78,11 +78,20 @@ object YouTubeMusicClient {
         return videoIdRegex.find(trimmed)?.groupValues?.getOrNull(1)
     }
 
-    suspend fun searchSongs(query: String): List<YtSong> = withContext(Dispatchers.IO) {
+    suspend fun searchSongs(query: String): List<YtSong> =
+        searchByFilter(query, SearchFilter.SONGS)
+
+    suspend fun searchVideos(query: String): List<YtSong> =
+        searchByFilter(query, SearchFilter.VIDEOS)
+
+    private suspend fun searchByFilter(
+        query: String,
+        filter: SearchFilter
+    ): List<YtSong> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return@withContext emptyList()
 
-        val page = client.searchPage(cleanQuery, SearchFilter.SONGS)
+        val page = client.searchPage(cleanQuery, filter)
         page.items
             .filterIsInstance<SongItem>()
             .map { item ->
