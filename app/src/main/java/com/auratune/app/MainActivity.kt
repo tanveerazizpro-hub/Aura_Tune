@@ -104,6 +104,11 @@ private enum class SortOption(val label: String) {
     DURATION("Duration")
 }
 
+private enum class YtSubTab(val label: String) {
+    SONGS("Songs"),
+    VIDEOS("Videos")
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -155,6 +160,7 @@ private fun AuraTunePlayerScreen() {
 
     // YT Music state
     var ytQuery by remember { mutableStateOf("") }
+    var ytSubTab by remember { mutableStateOf(YtSubTab.SONGS) }
     var ytResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var ytLoading by remember { mutableStateOf(false) }
     var ytResolvingId by remember { mutableStateOf<String?>(null) }
@@ -416,9 +422,12 @@ private fun AuraTunePlayerScreen() {
             ytError = null
             ytStatusMessage = null
             try {
-                ytResults = YouTubeMusicClient.searchSongs(q)
+                ytResults = when (ytSubTab) {
+                    YtSubTab.SONGS -> YouTubeMusicClient.searchSongs(q)
+                    YtSubTab.VIDEOS -> YouTubeMusicClient.searchVideos(q)
+                }
                 if (ytResults.isEmpty()) {
-                    ytError = "No songs found for \"$q\"."
+                    ytError = "No results found for \"$q\"."
                 }
             } catch (e: Exception) {
                 ytError = "Search failed: ${e.message ?: "Unknown error"}"
@@ -528,6 +537,28 @@ private fun AuraTunePlayerScreen() {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 if (activeFilter == LibraryFilter.YT_MUSIC) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        YtSubTab.entries.forEach { tab ->
+                            AuraChip(
+                                label = tab.label,
+                                selected = ytSubTab == tab,
+                                onClick = {
+                                    if (ytSubTab != tab) {
+                                        ytSubTab = tab
+                                        if (ytQuery.isNotBlank()) {
+                                            runYtSearch()
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
