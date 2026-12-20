@@ -36,7 +36,8 @@ data class YtStream(
 data class YtVideoStream(
     val audioUrl: String,
     val videoUrl: String?,
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
+    val videoHeight: Int? = null
 )
 
 object StreamHeaders {
@@ -237,13 +238,16 @@ object YouTubeMusicClient {
         null
     }
 
-    suspend fun resolveVideoStream(videoId: String): YtVideoStream? = withContext(Dispatchers.IO) {
+    suspend fun resolveVideoStream(
+        videoId: String,
+        maxVideoHeight: Int? = null
+    ): YtVideoStream? = withContext(Dispatchers.IO) {
         val attempts = listOf(
-            ContentHints(wantVideo = true)
+            ContentHints(wantVideo = true, maxVideoHeight = maxVideoHeight)
                 .withStreamCapabilities(allowHls = false, allowSabr = false),
-            ContentHints(wantVideo = true)
+            ContentHints(wantVideo = true, maxVideoHeight = maxVideoHeight)
                 .withStreamCapabilities(allowHls = true, allowSabr = false),
-            ContentHints(wantVideo = false)
+            ContentHints(wantVideo = false, maxVideoHeight = maxVideoHeight)
                 .withStreamCapabilities(allowHls = false, allowSabr = false, allowProgressive = true)
         )
 
@@ -264,7 +268,8 @@ object YouTubeMusicClient {
                 return@withContext YtVideoStream(
                     audioUrl = stream.audioUrl,
                     videoUrl = stream.videoUrl,
-                    headers = stream.headers
+                    headers = stream.headers,
+                    videoHeight = stream.videoHeight
                 )
             }
         }
