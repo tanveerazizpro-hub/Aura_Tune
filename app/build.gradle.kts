@@ -47,6 +47,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
 
+    implementation("dev.chrisbanes.haze:haze:2.2.0")
+    implementation("dev.chrisbanes.haze:haze-glass:2.2.0")
+
     implementation("io.ktor:ktor-client-okhttp:3.6.0")
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
     implementation("com.github.teamnewpipe:newpipeextractor:v0.27.1")
