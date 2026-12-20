@@ -8,13 +8,17 @@ import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
+import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.searchPage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class YtSong(
     val id: String,
@@ -84,20 +88,11 @@ object YouTubeMusicClient {
         return videoIdRegex.find(trimmed)?.groupValues?.getOrNull(1)
     }
 
-    suspend fun searchSongs(query: String): List<YtSong> =
-        searchByFilter(query, SearchFilter.SONGS)
-
-    suspend fun searchVideos(query: String): List<YtSong> =
-        searchByFilter(query, SearchFilter.VIDEOS)
-
-    private suspend fun searchByFilter(
-        query: String,
-        filter: SearchFilter
-    ): List<YtSong> = withContext(Dispatchers.IO) {
+    suspend fun searchSongs(query: String): List<YtSong> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return@withContext emptyList()
 
-        val page = client.searchPage(cleanQuery, filter)
+        val page = client.searchPage(cleanQuery, SearchFilter.SONGS)
         page.items
             .filterIsInstance<SongItem>()
             .map { item ->
@@ -114,6 +109,102 @@ object YouTubeMusicClient {
                     thumbnailUrl = item.thumbnail
                 )
             }
+    }
+
+    suspend fun searchVideos(query: String): List<YtSong> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return@withContext emptyList()
+
+        val rawJson = client.search(
+            client = YouTubeClient.WEB,
+            query = cleanQuery
+        ).bodyAsText()
+
+        val root = JSONObject(rawJson)
+        val results = mutableListOf<YtSong>()
+        val seenIds = mutableSetOf<String>()
+        collectVideoRenderers(root, results, seenIds)
+        results
+    }
+
+    private fun collectVideoRenderers(
+        node: Any?,
+        out: MutableList<YtSong>,
+        seenIds: MutableSet<String>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val renderer = node.optJSONObject("videoRenderer")
+                if (renderer != null) {
+                    parseVideoRenderer(renderer)?.let { video ->
+                        if (seenIds.add(video.id)) {
+                            out.add(video)
+                        }
+                    }
+                    return
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    collectVideoRenderers(node.opt(key), out, seenIds)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectVideoRenderers(node.opt(i), out, seenIds)
+                }
+            }
+        }
+    }
+
+    private fun parseVideoRenderer(renderer: JSONObject): YtSong? {
+        val videoId = renderer.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+        val title = extractText(renderer.optJSONObject("title")).ifBlank { "Unknown Title" }
+        val channel = extractText(renderer.optJSONObject("ownerText"))
+            .ifBlank { extractText(renderer.optJSONObject("longBylineText")) }
+            .ifBlank { extractText(renderer.optJSONObject("shortBylineText")) }
+            .ifBlank { "YouTube" }
+        val durationText = extractText(renderer.optJSONObject("lengthText"))
+        val durationMs = parseDurationMs(durationText)
+        val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumbnailUrl = if (thumbs != null && thumbs.length() > 0) {
+            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")
+                ?.takeIf { it.isNotBlank() }
+        } else {
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        }
+
+        return YtSong(
+            id = videoId,
+            title = title,
+            artist = channel,
+            durationMs = durationMs,
+            thumbnailUrl = thumbnailUrl
+        )
+    }
+
+    private fun extractText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText")
+        if (simple.isNotBlank()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until runs.length()) {
+            val part = runs.optJSONObject(i)?.optString("text").orEmpty()
+            sb.append(part)
+        }
+        return sb.toString().trim()
+    }
+
+    private fun parseDurationMs(text: String): Long {
+        if (text.isBlank()) return 0L
+        val parts = text.trim().split(":").mapNotNull { it.toLongOrNull() }
+        if (parts.isEmpty()) return 0L
+        var seconds = 0L
+        for (part in parts) {
+            seconds = seconds * 60L + part
+        }
+        return seconds * 1000L
     }
 
     suspend fun resolveStream(videoId: String): YtStream? = withContext(Dispatchers.IO) {
