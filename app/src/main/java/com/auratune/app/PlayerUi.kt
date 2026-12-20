@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,12 +52,11 @@ private val AuraGreen = Color(0xFF39FF14)
  * Shared real-time high-gloss Liquid Glass optics preset.
  */
 fun glossyLiquidGlassStyle(
-    shape: Shape,
+    shape: RoundedCornerShape,
     tintColor: Color = Color(0xFF142117).copy(alpha = 0.22f)
 ): GlassStyle = GlassStyle.clear.then {
     tint(tintColor)
     shape(shape)
-    refractionDetailIntensity(0.95f)
     specularIntensity(0.95f)
     ambientResponse(0.38f)
     rimHighlight(
@@ -68,7 +66,6 @@ fun glossyLiquidGlassStyle(
     )
     edgeShadow(Color.Black.copy(alpha = 0.12f))
     edgeSoftness(0.5.dp)
-    chromaticAberrationStrength(0.45f)
 }
 
 @Composable
@@ -236,6 +233,7 @@ fun FullScreenNowPlaying(
 ) {
     val playerHazeState = rememberHazeState()
     val deckShape = RoundedCornerShape(30.dp)
+    val closeButtonShape = RoundedCornerShape(50)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // High-contrast ambient backdrop so refraction and specular edges pop
@@ -297,11 +295,11 @@ fun FullScreenNowPlaying(
                         .hazeGlass(
                             input = HazeInput.Sources(playerHazeState),
                             style = glossyLiquidGlassStyle(
-                                shape = CircleShape,
+                                shape = closeButtonShape,
                                 tintColor = Color.White.copy(alpha = 0.08f)
                             )
                         )
-                        .clip(CircleShape)
+                        .clip(closeButtonShape)
                         .border(
                             width = 0.9.dp,
                             brush = Brush.verticalGradient(
@@ -310,7 +308,7 @@ fun FullScreenNowPlaying(
                                     Color.White.copy(alpha = 0.12f)
                                 )
                             ),
-                            shape = CircleShape
+                            shape = closeButtonShape
                         )
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center
