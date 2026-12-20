@@ -164,9 +164,11 @@ private fun AuraTunePlayerScreen() {
     var ytResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var ytLoading by remember { mutableStateOf(false) }
     var ytResolvingId by remember { mutableStateOf<String?>(null) }
+    var ytVideoResolvingId by remember { mutableStateOf<String?>(null) }
     var ytError by remember { mutableStateOf<String?>(null) }
     var ytStatusMessage by remember { mutableStateOf<String?>(null) }
     var activeOnlineSong by remember { mutableStateOf<Song?>(null) }
+    var activeVideoStream by remember { mutableStateOf<Pair<YtSong, YtVideoStream>?>(null) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -399,21 +401,63 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    fun watchYtVideo(song: YtSong) {
+        scope.launch {
+            ytVideoResolvingId = song.id
+            ytError = null
+            ytStatusMessage = "Loading video for \"${song.title}\"..."
+            try {
+                val stream = YouTubeMusicClient.resolveVideoStream(song.id)
+                if (stream == null) {
+                    ytStatusMessage = null
+                    ytError = "Could not extract video stream for \"${song.title}\"."
+                    return@launch
+                }
+
+                if (stream.audioUrl.startsWith("sabr://", ignoreCase = true) ||
+                    stream.videoUrl?.startsWith("sabr://", ignoreCase = true) == true
+                ) {
+                    ytStatusMessage = null
+                    ytError = "Video returned SABR format (sabr://), which ExoPlayer cannot play directly."
+                    return@launch
+                }
+
+                if (stream.videoUrl.isNullOrBlank()) {
+                    ytStatusMessage = null
+                    ytError = "No video track available for \"${song.title}\". Tap the row to play audio."
+                    return@launch
+                }
+
+                controller?.pause()
+                ytStatusMessage = null
+                activeVideoStream = song to stream
+            } catch (e: Exception) {
+                ytStatusMessage = null
+                ytError = "Video failed: ${e.message ?: "Unknown error"}"
+            } finally {
+                ytVideoResolvingId = null
+            }
+        }
+    }
+
     fun runYtSearch() {
         val q = ytQuery.trim()
         if (q.isEmpty()) return
 
         val directVideoId = YouTubeMusicClient.extractVideoId(q)
         if (directVideoId != null) {
-            playYtSong(
-                YtSong(
-                    id = directVideoId,
-                    title = "YouTube Audio ($directVideoId)",
-                    artist = "YouTube",
-                    durationMs = 0L,
-                    thumbnailUrl = "https://i.ytimg.com/vi/$directVideoId/hqdefault.jpg"
-                )
+            val directItem = YtSong(
+                id = directVideoId,
+                title = "YouTube Video ($directVideoId)",
+                artist = "YouTube",
+                durationMs = 0L,
+                thumbnailUrl = "https://i.ytimg.com/vi/$directVideoId/hqdefault.jpg"
             )
+            if (ytSubTab == YtSubTab.VIDEOS) {
+                watchYtVideo(directItem)
+            } else {
+                playYtSong(directItem)
+            }
             return
         }
 
@@ -660,6 +704,9 @@ private fun AuraTunePlayerScreen() {
                                     YtSongRow(
                                         song = song,
                                         isLoading = ytResolvingId == song.id,
+                                        showWatchButton = ytSubTab == YtSubTab.VIDEOS,
+                                        isVideoLoading = ytVideoResolvingId == song.id,
+                                        onWatchVideo = { watchYtVideo(song) },
                                         onClick = { playYtSong(song) }
                                     )
                                 }
@@ -956,6 +1003,14 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
+        activeVideoStream?.let { (videoSong, videoStream) ->
+            VideoPlayerOverlay(
+                song = videoSong,
+                stream = videoStream,
+                onClose = { activeVideoStream = null }
+            )
+        }
+
         if (showCreatePlaylistDialog) {
             AlertDialog(
                 onDismissRequest = { showCreatePlaylistDialog = false },
@@ -1098,6 +1153,9 @@ private fun AuraChip(
 private fun YtSongRow(
     song: YtSong,
     isLoading: Boolean,
+    showWatchButton: Boolean,
+    isVideoLoading: Boolean,
+    onWatchVideo: () -> Unit,
     onClick: () -> Unit
 ) {
     Row(
@@ -1105,7 +1163,7 @@ private fun YtSongRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(AuraCard)
-            .clickable(enabled = !isLoading, onClick = onClick)
+            .clickable(enabled = !isLoading && !isVideoLoading, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1145,6 +1203,32 @@ private fun YtSongRow(
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
+        if (showWatchButton) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(AuraNeonGreen)
+                    .clickable(enabled = !isVideoLoading, onClick = onWatchVideo)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isVideoLoading) {
+                    CircularProgressIndicator(
+                        color = Color.Black,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Watch",
+                        color = Color.Black,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         Text(
             text = if (song.durationMs > 0L) formatDuration(song.durationMs) else "--:--",
             style = MaterialTheme.typography.labelMedium,
