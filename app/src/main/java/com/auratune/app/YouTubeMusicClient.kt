@@ -33,12 +33,6 @@ data class YtStream(
     val headers: Map<String, String>
 )
 
-data class YtVideoStream(
-    val audioUrl: String,
-    val videoUrl: String?,
-    val headers: Map<String, String>
-)
-
 object StreamHeaders {
     @Volatile
     var currentHeaders: Map<String, String> = emptyMap()
@@ -163,7 +157,7 @@ object YouTubeMusicClient {
         val channel = extractText(renderer.optJSONObject("ownerText"))
             .ifBlank { extractText(renderer.optJSONObject("longBylineText")) }
             .ifBlank { extractText(renderer.optJSONObject("shortBylineText")) }
-            .ifBlank { "YouTube" }
+            .ifBlank { "Unknown Artist" }
         val durationText = extractText(renderer.optJSONObject("lengthText"))
         val durationMs = parseDurationMs(durationText)
         val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
@@ -230,43 +224,6 @@ object YouTubeMusicClient {
             if (stream != null && !stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
                 return@withContext YtStream(
                     audioUrl = stream.audioUrl,
-                    headers = stream.headers
-                )
-            }
-        }
-        null
-    }
-
-    suspend fun resolveVideoStream(
-        videoId: String,
-        maxVideoHeight: Int? = null
-    ): YtVideoStream? = withContext(Dispatchers.IO) {
-        val attempts = listOf(
-            ContentHints(wantVideo = true, maxVideoHeight = maxVideoHeight)
-                .withStreamCapabilities(allowHls = false, allowSabr = false),
-            ContentHints(wantVideo = true, maxVideoHeight = maxVideoHeight)
-                .withStreamCapabilities(allowHls = true, allowSabr = false),
-            ContentHints(wantVideo = false, maxVideoHeight = maxVideoHeight)
-                .withStreamCapabilities(allowHls = false, allowSabr = false, allowProgressive = true)
-        )
-
-        for (hints in attempts) {
-            val stream = try {
-                extractor.extract(
-                    videoId = videoId,
-                    hints = hints,
-                    audioQuality = AudioQuality.HIGH
-                )
-            } catch (_: Exception) {
-                null
-            }
-            if (stream != null &&
-                !stream.audioUrl.startsWith("sabr://", ignoreCase = true) &&
-                stream.videoUrl?.startsWith("sabr://", ignoreCase = true) != true
-            ) {
-                return@withContext YtVideoStream(
-                    audioUrl = stream.audioUrl,
-                    videoUrl = stream.videoUrl,
                     headers = stream.headers
                 )
             }
