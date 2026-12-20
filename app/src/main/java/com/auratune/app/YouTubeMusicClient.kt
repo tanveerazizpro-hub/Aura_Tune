@@ -3,6 +3,7 @@ package com.auratune.app
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
+import com.metrolist.innertubex.pages.searchPage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Dispatchers
