@@ -1,6 +1,13 @@
 package com.auratune.app
 
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.cipher.PlayerConfigRepository
+import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
+import com.metrolist.innertubex.cipher.YouTubeCipherService
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.searchPage
@@ -17,6 +24,16 @@ data class YtSong(
     val thumbnailUrl: String?
 )
 
+data class YtStream(
+    val audioUrl: String,
+    val headers: Map<String, String>
+)
+
+object StreamHeaders {
+    @Volatile
+    var currentHeaders: Map<String, String> = emptyMap()
+}
+
 object YouTubeMusicClient {
     private val httpClient by lazy {
         HttpClient(OkHttp)
@@ -24,6 +41,30 @@ object YouTubeMusicClient {
 
     private val client by lazy {
         InnerTube(httpClient = httpClient)
+    }
+
+    private val configStore by lazy {
+        RemotePlayerConfigStore(
+            httpClient = httpClient,
+            repository = PlayerConfigRepository.disabled()
+        )
+    }
+
+    private val cipherService by lazy {
+        YouTubeCipherService(httpClient, configStore)
+    }
+
+    private val extractor by lazy {
+        InnerTubeExtractor(
+            configParser = YtConfigParserImpl(
+                httpClient,
+                client,
+                configStore,
+                cipherService = cipherService
+            ),
+            cipherService = cipherService,
+            innerTube = client
+        )
     }
 
     suspend fun searchSongs(query: String): List<YtSong> = withContext(Dispatchers.IO) {
@@ -47,5 +88,18 @@ object YouTubeMusicClient {
                     thumbnailUrl = item.thumbnail
                 )
             }
+    }
+
+    suspend fun resolveStream(videoId: String): YtStream? = withContext(Dispatchers.IO) {
+        val stream = extractor.extract(
+            videoId = videoId,
+            hints = ContentHints(wantVideo = false),
+            audioQuality = AudioQuality.HIGH
+        ) ?: return@withContext null
+
+        YtStream(
+            audioUrl = stream.audioUrl,
+            headers = stream.headers
+        )
     }
 }
