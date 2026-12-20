@@ -1,6 +1,7 @@
 package com.auratune.app
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -64,8 +65,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import kotlinx.coroutines.delay
 
 private val AuraCharcoal = Color(0xFF121212)
@@ -117,7 +120,7 @@ private fun AuraTunePlayerScreen() {
     val context = LocalContext.current
     val libraryPrefs = remember { LibraryPrefs(context) }
 
-    val requiredPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
@@ -125,7 +128,7 @@ private fun AuraTunePlayerScreen() {
 
     var hasPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, requiredPermission) ==
+            ContextCompat.checkSelfPermission(context, audioPermission) ==
                 PackageManager.PERMISSION_GRANTED
         )
     }
@@ -143,49 +146,93 @@ private fun AuraTunePlayerScreen() {
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var activeSort by remember { mutableStateOf(SortOption.TITLE) }
 
+    var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var totalDurationMs by remember { mutableLongStateOf(0L) }
     var showFullScreen by remember { mutableStateOf(false) }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
+    // Request notification permission on Android 13+ so media controls appear
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
-    DisposableEffect(exoPlayer) {
+    // Connect to PlaybackService via MediaController
+    DisposableEffect(context) {
+        val sessionToken = SessionToken(
+            context,
+            ComponentName(context, PlaybackService::class.java)
+        )
+        val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
+        controllerFuture.addListener(
+            {
+                val mediaController = controllerFuture.get()
+                controller = mediaController
+                if (mediaController.mediaItemCount > 0) {
+                    currentIndex = mediaController.currentMediaItemIndex
+                    isPlaying = mediaController.isPlaying
+                    currentPositionMs = mediaController.currentPosition.coerceAtLeast(0L)
+                    val dur = mediaController.duration
+                    totalDurationMs = if (dur > 0L) dur else 0L
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+
+        onDispose {
+            MediaController.releaseFuture(controllerFuture)
+            controller = null
+        }
+    }
+
+    // Sync UI state with MediaController events
+    DisposableEffect(controller) {
+        val activeController = controller ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (exoPlayer.mediaItemCount > 0) {
-                    currentIndex = exoPlayer.currentMediaItemIndex
-                    currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = exoPlayer.duration
+                if (activeController.mediaItemCount > 0) {
+                    currentIndex = activeController.currentMediaItemIndex
+                    currentPositionMs = activeController.currentPosition.coerceAtLeast(0L)
+                    val dur = activeController.duration
                     totalDurationMs = if (dur > 0L) dur else 0L
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                val dur = exoPlayer.duration
+                val dur = activeController.duration
                 if (dur > 0L) {
                     totalDurationMs = dur
                 }
             }
         }
-        exoPlayer.addListener(listener)
+        activeController.addListener(listener)
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            activeController.removeListener(listener)
         }
     }
 
-    LaunchedEffect(isPlaying, currentIndex) {
+    LaunchedEffect(controller, isPlaying, currentIndex) {
+        val activeController = controller ?: return@LaunchedEffect
         while (isPlaying) {
-            currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration
+            currentPositionMs = activeController.currentPosition.coerceAtLeast(0L)
+            val dur = activeController.duration
             if (dur > 0L) {
                 totalDurationMs = dur
             }
@@ -199,14 +246,29 @@ private fun AuraTunePlayerScreen() {
         hasPermission = granted
     }
 
-    LaunchedEffect(hasPermission) {
+    // Load local songs and populate the service queue if empty
+    LaunchedEffect(hasPermission, controller) {
+        val activeController = controller ?: return@LaunchedEffect
         if (hasPermission) {
             val loadedSongs = loadLocalSongs(context)
             songs = loadedSongs
-            if (loadedSongs.isNotEmpty()) {
-                val mediaItems = loadedSongs.map { MediaItem.fromUri(it.contentUri) }
-                exoPlayer.setMediaItems(mediaItems)
-                exoPlayer.prepare()
+            if (loadedSongs.isNotEmpty() && activeController.mediaItemCount == 0) {
+                val mediaItems = loadedSongs.map { song ->
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .setArtworkUri(song.albumArtUri)
+                        .build()
+                    MediaItem.Builder()
+                        .setMediaId(song.id.toString())
+                        .setUri(song.contentUri)
+                        .setMediaMetadata(metadata)
+                        .build()
+                }
+                activeController.setMediaItems(mediaItems)
+                activeController.prepare()
+            } else if (loadedSongs.isNotEmpty() && activeController.mediaItemCount > 0) {
+                currentIndex = activeController.currentMediaItemIndex
             }
         }
     }
@@ -348,7 +410,7 @@ private fun AuraTunePlayerScreen() {
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = { permissionLauncher.launch(requiredPermission) },
+                            onClick = { permissionLauncher.launch(audioPermission) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = AuraNeonGreen,
                                 contentColor = Color.Black
@@ -361,7 +423,6 @@ private fun AuraTunePlayerScreen() {
                         }
                     }
                 } else {
-                    // Search bar
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -387,7 +448,6 @@ private fun AuraTunePlayerScreen() {
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Library filter tabs
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -403,7 +463,6 @@ private fun AuraTunePlayerScreen() {
                         }
                     }
 
-                    // Playlist selector row
                     if (activeFilter == LibraryFilter.PLAYLISTS) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
@@ -445,7 +504,6 @@ private fun AuraTunePlayerScreen() {
                         }
                     }
 
-                    // Sort chips (hidden on Recent so newest played stays on top)
                     if (activeFilter != LibraryFilter.RECENT) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
@@ -508,13 +566,14 @@ private fun AuraTunePlayerScreen() {
                                     onToggleFavorite = { toggleFavorite(song.id) },
                                     onAddToPlaylist = { songForPlaylistDialog = song },
                                     onClick = {
-                                        if (queueIndex >= 0) {
+                                        val activeController = controller
+                                        if (activeController != null && queueIndex >= 0) {
                                             currentIndex = queueIndex
                                             currentPositionMs = 0L
                                             totalDurationMs = song.durationMs
                                             recordRecent(song.id)
-                                            exoPlayer.seekTo(queueIndex, 0L)
-                                            exoPlayer.play()
+                                            activeController.seekTo(queueIndex, 0L)
+                                            activeController.play()
                                         }
                                     }
                                 )
@@ -537,18 +596,22 @@ private fun AuraTunePlayerScreen() {
                         durationMs = effectiveDuration,
                         onOpenFullScreen = { showFullScreen = true },
                         onTogglePlayPause = {
-                            if (exoPlayer.isPlaying) {
-                                exoPlayer.pause()
-                            } else {
-                                exoPlayer.play()
+                            controller?.let { activeController ->
+                                if (activeController.isPlaying) {
+                                    activeController.pause()
+                                } else {
+                                    activeController.play()
+                                }
                             }
                         },
                         onNext = {
-                            if (exoPlayer.hasNextMediaItem()) {
-                                exoPlayer.seekToNextMediaItem()
-                                exoPlayer.play()
-                                songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
-                                    recordRecent(it.id)
+                            controller?.let { activeController ->
+                                if (activeController.hasNextMediaItem()) {
+                                    activeController.seekToNextMediaItem()
+                                    activeController.play()
+                                    songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                        recordRecent(it.id)
+                                    }
                                 }
                             }
                         }
@@ -577,32 +640,38 @@ private fun AuraTunePlayerScreen() {
                     onClose = { showFullScreen = false },
                     onSeek = { targetMs ->
                         currentPositionMs = targetMs
-                        exoPlayer.seekTo(targetMs)
+                        controller?.seekTo(targetMs)
                     },
                     onTogglePlayPause = {
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
-                            exoPlayer.play()
+                        controller?.let { activeController ->
+                            if (activeController.isPlaying) {
+                                activeController.pause()
+                            } else {
+                                activeController.play()
+                            }
                         }
                     },
                     onPrevious = {
-                        if (exoPlayer.hasPreviousMediaItem()) {
-                            exoPlayer.seekToPreviousMediaItem()
-                            exoPlayer.play()
-                            songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
-                                recordRecent(it.id)
+                        controller?.let { activeController ->
+                            if (activeController.hasPreviousMediaItem()) {
+                                activeController.seekToPreviousMediaItem()
+                                activeController.play()
+                                songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                    recordRecent(it.id)
+                                }
+                            } else {
+                                activeController.seekTo(0L)
                             }
-                        } else {
-                            exoPlayer.seekTo(0L)
                         }
                     },
                     onNext = {
-                        if (exoPlayer.hasNextMediaItem()) {
-                            exoPlayer.seekToNextMediaItem()
-                            exoPlayer.play()
-                            songs.getOrNull(exoPlayer.currentMediaItemIndex)?.let {
-                                recordRecent(it.id)
+                        controller?.let { activeController ->
+                            if (activeController.hasNextMediaItem()) {
+                                activeController.seekToNextMediaItem()
+                                activeController.play()
+                                songs.getOrNull(activeController.currentMediaItemIndex)?.let {
+                                    recordRecent(it.id)
+                                }
                             }
                         }
                     }
