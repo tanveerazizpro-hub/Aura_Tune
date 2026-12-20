@@ -29,6 +29,12 @@ data class YtStream(
     val headers: Map<String, String>
 )
 
+data class YtVideoStream(
+    val audioUrl: String,
+    val videoUrl: String?,
+    val headers: Map<String, String>
+)
+
 object StreamHeaders {
     @Volatile
     var currentHeaders: Map<String, String> = emptyMap()
@@ -119,6 +125,20 @@ object YouTubeMusicClient {
 
         YtStream(
             audioUrl = stream.audioUrl,
+            headers = stream.headers
+        )
+    }
+
+    suspend fun resolveVideoStream(videoId: String): YtVideoStream? = withContext(Dispatchers.IO) {
+        val stream = extractor.extract(
+            videoId = videoId,
+            hints = ContentHints(wantVideo = true),
+            audioQuality = AudioQuality.HIGH
+        ) ?: return@withContext null
+
+        YtVideoStream(
+            audioUrl = stream.audioUrl,
+            videoUrl = stream.videoUrl,
             headers = stream.headers
         )
     }
