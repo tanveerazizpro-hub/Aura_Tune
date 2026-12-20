@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,7 +209,7 @@ private fun AuraTunePlayerScreen() {
     var forYouError by remember { mutableStateOf<String?>(null) }
     var forYouLoadedOnce by remember { mutableStateOf(false) }
 
-    // Online audio state
+    // Online audio & queue state
     var onlineQuery by remember { mutableStateOf("") }
     var onlineSubTab by remember { mutableStateOf(OnlineSubTab.MUSIC) }
     var onlineResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
@@ -217,6 +218,9 @@ private fun AuraTunePlayerScreen() {
     var onlineError by remember { mutableStateOf<String?>(null) }
     var onlineStatusMessage by remember { mutableStateOf<String?>(null) }
     var activeOnlineSong by remember { mutableStateOf<Song?>(null) }
+    var onlineQueue by remember { mutableStateOf<List<YtSong>>(emptyList()) }
+    var onlineQueueIndex by remember { mutableIntStateOf(-1) }
+    var pendingAutoNext by remember { mutableStateOf(false) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -224,6 +228,8 @@ private fun AuraTunePlayerScreen() {
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var totalDurationMs by remember { mutableLongStateOf(0L) }
     var showFullScreen by remember { mutableStateOf(false) }
+
+    val isOnlineActive by rememberUpdatedState(activeOnlineSong != null)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -288,6 +294,9 @@ private fun AuraTunePlayerScreen() {
                 val dur = activeController.duration
                 if (dur > 0L) {
                     totalDurationMs = dur
+                }
+                if (playbackState == Player.STATE_ENDED && isOnlineActive) {
+                    pendingAutoNext = true
                 }
             }
         }
@@ -449,8 +458,20 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.savePlaylists(updated)
     }
 
-    fun playOnlineAudio(song: YtSong) {
+    fun playOnlineAudio(song: YtSong, queueSource: List<YtSong>? = null) {
         val activeController = controller ?: return
+
+        if (queueSource != null && queueSource.isNotEmpty()) {
+            onlineQueue = queueSource
+            val idx = queueSource.indexOfFirst { it.id == song.id }
+            onlineQueueIndex = if (idx >= 0) idx else 0
+        } else if (onlineQueue.isEmpty() || onlineQueue.none { it.id == song.id }) {
+            onlineQueue = listOf(song)
+            onlineQueueIndex = 0
+        } else {
+            onlineQueueIndex = onlineQueue.indexOfFirst { it.id == song.id }
+        }
+
         scope.launch {
             onlineResolvingId = song.id
             onlineError = null
@@ -506,21 +527,96 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    fun playNextOnline() {
+        if (onlineResolvingId != null) return
+
+        val nextIdx = onlineQueueIndex + 1
+        if (nextIdx in onlineQueue.indices) {
+            onlineQueueIndex = nextIdx
+            playOnlineAudio(onlineQueue[nextIdx], queueSource = onlineQueue)
+            return
+        }
+
+        // End of queue — fetch related tracks for endless autoplay
+        val current = activeOnlineSong ?: return
+        scope.launch {
+            onlineResolvingId = "autoplay_next"
+            onlineStatusMessage = "Finding next track..."
+            try {
+                val seed = when {
+                    current.artist.isNotBlank() &&
+                        !current.artist.equals("Unknown Artist", ignoreCase = true) &&
+                        !current.artist.equals("Online", ignoreCase = true) -> "${current.artist} mix"
+                    current.title.isNotBlank() &&
+                        !current.title.equals("Online Audio", ignoreCase = true) -> "${current.title} songs"
+                    else -> selectedMood.query
+                }
+                val fetched = YouTubeMusicClient.searchSongs(seed)
+                val existingIds = onlineQueue.map { it.id }.toSet()
+                val fresh = fetched.filterNot { existingIds.contains(it.id) }
+                if (fresh.isNotEmpty()) {
+                    val updatedQueue = onlineQueue + fresh
+                    onlineQueue = updatedQueue
+                    val newIndex = updatedQueue.size - fresh.size
+                    onlineQueueIndex = newIndex
+                    onlineResolvingId = null
+                    playOnlineAudio(updatedQueue[newIndex], queueSource = updatedQueue)
+                } else {
+                    onlineStatusMessage = null
+                }
+            } catch (_: Exception) {
+                onlineStatusMessage = null
+            } finally {
+                if (onlineResolvingId == "autoplay_next") {
+                    onlineResolvingId = null
+                }
+            }
+        }
+    }
+
+    fun playPreviousOnline() {
+        if (onlineResolvingId != null) return
+        val activeController = controller ?: return
+
+        if (activeController.currentPosition > 3000L || onlineQueueIndex <= 0) {
+            activeController.seekTo(0L)
+            currentPositionMs = 0L
+            return
+        }
+
+        val prevIdx = onlineQueueIndex - 1
+        if (prevIdx in onlineQueue.indices) {
+            onlineQueueIndex = prevIdx
+            playOnlineAudio(onlineQueue[prevIdx], queueSource = onlineQueue)
+        } else {
+            activeController.seekTo(0L)
+            currentPositionMs = 0L
+        }
+    }
+
+    LaunchedEffect(pendingAutoNext) {
+        if (pendingAutoNext) {
+            pendingAutoNext = false
+            if (activeOnlineSong != null && onlineResolvingId == null) {
+                playNextOnline()
+            }
+        }
+    }
+
     fun runOnlineSearch() {
         val q = onlineQuery.trim()
         if (q.isEmpty()) return
 
         val directId = YouTubeMusicClient.extractVideoId(q)
         if (directId != null) {
-            playOnlineAudio(
-                YtSong(
-                    id = directId,
-                    title = "Online Audio",
-                    artist = "Online",
-                    durationMs = 0L,
-                    thumbnailUrl = "https://i.ytimg.com/vi/$directId/hqdefault.jpg"
-                )
+            val single = YtSong(
+                id = directId,
+                title = "Online Audio",
+                artist = "Online",
+                durationMs = 0L,
+                thumbnailUrl = "https://i.ytimg.com/vi/$directId/hqdefault.jpg"
             )
+            playOnlineAudio(single, queueSource = listOf(single))
             return
         }
 
@@ -612,7 +708,7 @@ private fun AuraTunePlayerScreen() {
                     )
                 )
         ) {
-            // Vivid ambient orbs so refraction & chromatic edge dispersion visibly dance underneath glass
+            // Vivid ambient orbs so refraction & glossy edges visibly shift underneath glass
             Box(
                 modifier = Modifier
                     .size(300.dp)
@@ -733,7 +829,9 @@ private fun AuraTunePlayerScreen() {
                                 selectedMood = mood
                                 loadForYouFeed(mood, refreshSeed = false)
                             },
-                            onPlayTrack = { playOnlineAudio(it) },
+                            onPlayTrack = { song, queue ->
+                                playOnlineAudio(song, queueSource = queue)
+                            },
                             onRetry = { loadForYouFeed(selectedMood, refreshSeed = true) }
                         )
                     }
@@ -867,7 +965,9 @@ private fun AuraTunePlayerScreen() {
                                             OnlineAudioRow(
                                                 song = song,
                                                 isLoading = onlineResolvingId == song.id,
-                                                onClick = { playOnlineAudio(song) }
+                                                onClick = {
+                                                    playOnlineAudio(song, queueSource = onlineResults)
+                                                }
                                             )
                                         }
                                     }
@@ -1057,6 +1157,8 @@ private fun AuraTunePlayerScreen() {
                                                     if (activeController != null && queueIndex >= 0) {
                                                         if (activeOnlineSong != null) {
                                                             activeOnlineSong = null
+                                                            onlineQueue = emptyList()
+                                                            onlineQueueIndex = -1
                                                             StreamHeaders.currentHeaders = emptyMap()
                                                             val mediaItems = songs.map { localSong ->
                                                                 val metadata = MediaMetadata.Builder()
@@ -1125,11 +1227,13 @@ private fun AuraTunePlayerScreen() {
                             }
                         },
                         onNext = {
-                            controller?.let { activeController ->
-                                if (activeController.hasNextMediaItem()) {
-                                    activeController.seekToNextMediaItem()
-                                    activeController.play()
-                                    if (activeOnlineSong == null) {
+                            if (activeOnlineSong != null) {
+                                playNextOnline()
+                            } else {
+                                controller?.let { activeController ->
+                                    if (activeController.hasNextMediaItem()) {
+                                        activeController.seekToNextMediaItem()
+                                        activeController.play()
                                         songs.getOrNull(activeController.currentMediaItemIndex)?.let {
                                             recordRecent(it.id)
                                         }
@@ -1180,26 +1284,30 @@ private fun AuraTunePlayerScreen() {
                         }
                     },
                     onPrevious = {
-                        controller?.let { activeController ->
-                            if (activeController.hasPreviousMediaItem()) {
-                                activeController.seekToPreviousMediaItem()
-                                activeController.play()
-                                if (activeOnlineSong == null) {
+                        if (activeOnlineSong != null) {
+                            playPreviousOnline()
+                        } else {
+                            controller?.let { activeController ->
+                                if (activeController.hasPreviousMediaItem()) {
+                                    activeController.seekToPreviousMediaItem()
+                                    activeController.play()
                                     songs.getOrNull(activeController.currentMediaItemIndex)?.let {
                                         recordRecent(it.id)
                                     }
+                                } else {
+                                    activeController.seekTo(0L)
                                 }
-                            } else {
-                                activeController.seekTo(0L)
                             }
                         }
                     },
                     onNext = {
-                        controller?.let { activeController ->
-                            if (activeController.hasNextMediaItem()) {
-                                activeController.seekToNextMediaItem()
-                                activeController.play()
-                                if (activeOnlineSong == null) {
+                        if (activeOnlineSong != null) {
+                            playNextOnline()
+                        } else {
+                            controller?.let { activeController ->
+                                if (activeController.hasNextMediaItem()) {
+                                    activeController.seekToNextMediaItem()
+                                    activeController.play()
                                     songs.getOrNull(activeController.currentMediaItemIndex)?.let {
                                         recordRecent(it.id)
                                     }
@@ -1434,7 +1542,7 @@ private fun ForYouSection(
     resolvingId: String?,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onSelectMood: (MoodMix) -> Unit,
-    onPlayTrack: (YtSong) -> Unit,
+    onPlayTrack: (YtSong, List<YtSong>) -> Unit,
     onRetry: () -> Unit
 ) {
     LazyColumn(
@@ -1485,7 +1593,7 @@ private fun ForYouSection(
                                 QuickPickCard(
                                     song = song,
                                     isLoading = resolvingId == song.id,
-                                    onClick = { onPlayTrack(song) },
+                                    onClick = { onPlayTrack(song, history) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1563,7 +1671,7 @@ private fun ForYouSection(
                             ForYouPosterCard(
                                 song = song,
                                 isLoading = resolvingId == song.id,
-                                onClick = { onPlayTrack(song) }
+                                onClick = { onPlayTrack(song, recommended) }
                             )
                         }
                     }
@@ -1584,7 +1692,7 @@ private fun ForYouSection(
                 OnlineAudioRow(
                     song = song,
                     isLoading = resolvingId == song.id,
-                    onClick = { onPlayTrack(song) }
+                    onClick = { onPlayTrack(song, discover) }
                 )
             }
         }
