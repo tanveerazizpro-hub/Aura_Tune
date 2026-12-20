@@ -67,6 +67,17 @@ object YouTubeMusicClient {
         )
     }
 
+    private val videoIdRegex = Regex(
+        """(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})"""
+    )
+    private val rawIdRegex = Regex("""^[A-Za-z0-9_-]{11}$""")
+
+    fun extractVideoId(input: String): String? {
+        val trimmed = input.trim()
+        if (rawIdRegex.matches(trimmed)) return trimmed
+        return videoIdRegex.find(trimmed)?.groupValues?.getOrNull(1)
+    }
+
     suspend fun searchSongs(query: String): List<YtSong> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return@withContext emptyList()
