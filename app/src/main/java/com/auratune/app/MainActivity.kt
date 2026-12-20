@@ -1064,23 +1064,19 @@ private fun YtSongRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF282828)),
+            modifier = Modifier.size(48.dp),
             contentAlignment = Alignment.Center
         ) {
+            RemoteAlbumArt(
+                url = song.thumbnailUrl,
+                size = 48.dp,
+                cornerRadius = 8.dp
+            )
             if (isLoading) {
                 CircularProgressIndicator(
                     color = AuraNeonGreen,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp)
-                )
-            } else {
-                Text(
-                    text = "♪",
-                    color = AuraNeonGreen,
-                    fontSize = 20.sp
                 )
             }
         }
