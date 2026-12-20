@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -39,6 +40,29 @@ private val AuraCharcoalBg = Color(0xFF121212)
 private val AuraMiniBar = Color(0xFF1B1F1B)
 private val AuraGlowTop = Color(0xFF1A2B18)
 private val AuraGreen = Color(0xFF39FF14)
+
+@Composable
+private fun SongArtwork(
+    song: Song,
+    size: Dp,
+    cornerRadius: Dp
+) {
+    val scheme = song.albumArtUri.scheme?.lowercase()
+    if (scheme == "http" || scheme == "https") {
+        RemoteAlbumArt(
+            url = song.albumArtUri.toString(),
+            size = size,
+            cornerRadius = cornerRadius
+        )
+    } else {
+        AlbumArt(
+            contentUri = song.contentUri,
+            albumArtUri = song.albumArtUri,
+            size = size,
+            cornerRadius = cornerRadius
+        )
+    }
+}
 
 @Composable
 fun MiniPlayerBar(
@@ -77,9 +101,8 @@ fun MiniPlayerBar(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AlbumArt(
-                contentUri = song.contentUri,
-                albumArtUri = song.albumArtUri,
+            SongArtwork(
+                song = song,
                 size = 46.dp,
                 cornerRadius = 8.dp
             )
@@ -197,9 +220,8 @@ fun FullScreenNowPlaying(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            AlbumArt(
-                contentUri = song.contentUri,
-                albumArtUri = song.albumArtUri,
+            SongArtwork(
+                song = song,
                 size = 260.dp,
                 cornerRadius = 24.dp
             )
