@@ -1,6 +1,7 @@
 package com.auratune.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,10 +36,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
-private val AuraCharcoalBg = Color(0xFF121212)
-private val AuraMiniBar = Color(0xFF1B1F1B)
-private val AuraGlowTop = Color(0xFF1A2B18)
+private val AuraCharcoalBg = Color(0xFF0B0D0C)
+private val AuraGlowTop = Color(0xFF17351B)
+private val AuraGlowMid = Color(0xFF102026)
 private val AuraGreen = Color(0xFF39FF14)
 
 @Composable
@@ -70,94 +77,108 @@ fun MiniPlayerBar(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    hazeState: HazeState,
     onOpenFullScreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(22.dp)
     val progress = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f))
         .coerceIn(0f, 1f)
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(AuraMiniBar)
+            .hazeGlass(
+                input = HazeInput.Sources(hazeState),
+                style = GlassStyle.regular.then {
+                    tint(Color(0xFF101812).copy(alpha = 0.42f))
+                    shape(shape)
+                }
+            )
+            .clip(shape)
+            .border(
+                width = 0.8.dp,
+                color = Color.White.copy(alpha = 0.16f),
+                shape = shape
+            )
             .clickable(onClick = onOpenFullScreen)
     ) {
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp),
-            color = AuraGreen,
-            trackColor = Color.White.copy(alpha = 0.12f)
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SongArtwork(
-                song = song,
-                size = 46.dp,
-                cornerRadius = 8.dp
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Surface(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onTogglePlayPause),
-                color = AuraGreen,
-                shape = CircleShape
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                SongArtwork(
+                    song = song,
+                    size = 46.dp,
+                    cornerRadius = 12.dp
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isPlaying) "II" else "▶",
-                        color = Color.Black,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        text = song.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = song.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onTogglePlayPause),
+                    color = AuraGreen,
+                    shape = CircleShape
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (isPlaying) "II" else "▶",
+                            color = Color.Black,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Text(
+                    text = "▶|",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onNext)
+                        .padding(10.dp)
+                )
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Text(
-                text = "▶|",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
+            LinearProgressIndicator(
+                progress = { progress },
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onNext)
-                    .padding(10.dp)
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = AuraGreen,
+                trackColor = Color.White.copy(alpha = 0.14f)
             )
         }
     }
@@ -175,21 +196,42 @@ fun FullScreenNowPlaying(
     onPrevious: () -> Unit,
     onNext: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(AuraGlowTop, AuraCharcoalBg, AuraCharcoalBg)
+    val playerHazeState = rememberHazeState()
+    val deckShape = RoundedCornerShape(28.dp)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Ambient background captured by the Liquid Glass control deck
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(playerHazeState)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(AuraGlowTop, AuraGlowMid, AuraCharcoalBg)
+                    )
                 )
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(340.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                AuraGreen.copy(alpha = 0.22f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
-            .safeDrawingPadding(),
-        contentAlignment = Alignment.TopCenter
-    ) {
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
                 .widthIn(max = 520.dp)
+                .align(Alignment.TopCenter)
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -198,35 +240,59 @@ fun FullScreenNowPlaying(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "⌄",
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                Box(
                     modifier = Modifier
+                        .size(42.dp)
+                        .hazeGlass(
+                            input = HazeInput.Sources(playerHazeState),
+                            style = GlassStyle.clear.then {
+                                tint(Color.White.copy(alpha = 0.08f))
+                                shape(CircleShape)
+                            }
+                        )
                         .clip(CircleShape)
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                        .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "⌄",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
                 Text(
                     text = "NOW PLAYING",
                     style = MaterialTheme.typography.labelMedium,
                     color = AuraGreen,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
+                    letterSpacing = 1.6.sp
                 )
-                Spacer(modifier = Modifier.width(44.dp))
+
+                Spacer(modifier = Modifier.size(42.dp))
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
-            SongArtwork(
-                song = song,
-                size = 260.dp,
-                cornerRadius = 24.dp
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+            ) {
+                SongArtwork(
+                    song = song,
+                    size = 264.dp,
+                    cornerRadius = 28.dp
+                )
+            }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Text(
                 text = song.title,
@@ -243,90 +309,106 @@ fun FullScreenNowPlaying(
             Text(
                 text = song.artist,
                 style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Slider(
-                value = positionMs.toFloat(),
-                onValueChange = { onSeek(it.toLong()) },
-                valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = AuraGreen,
-                    activeTrackColor = AuraGreen,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                )
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatDuration(positionMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
-                Text(
-                    text = formatDuration(durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
-            }
-
             Spacer(modifier = Modifier.height(24.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+            // Liquid Glass control deck
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hazeGlass(
+                        input = HazeInput.Sources(playerHazeState),
+                        style = GlassStyle.regular.then {
+                            tint(Color.White.copy(alpha = 0.08f))
+                            shape(deckShape)
+                        }
+                    )
+                    .clip(deckShape)
+                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), deckShape)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
-                Text(
-                    text = "|◀",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onPrevious)
-                        .padding(16.dp)
+                Slider(
+                    value = positionMs.toFloat(),
+                    onValueChange = { onSeek(it.toLong()) },
+                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = AuraGreen,
+                        activeTrackColor = AuraGreen,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                    )
                 )
 
-                Surface(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onTogglePlayPause),
-                    color = AuraGreen,
-                    shape = CircleShape
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (isPlaying) "II" else "▶",
-                            color = Color.Black,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
+                    Text(
+                        text = formatDuration(positionMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
+                    Text(
+                        text = formatDuration(durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
                 }
 
-                Text(
-                    text = "▶|",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onNext)
-                        .padding(16.dp)
-                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "|◀",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onPrevious)
+                            .padding(14.dp)
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .size(70.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onTogglePlayPause),
+                        color = AuraGreen,
+                        shape = CircleShape
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (isPlaying) "II" else "▶",
+                                color = Color.Black,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "▶|",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onNext)
+                            .padding(14.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.weight(0.8f))
         }
     }
 }
