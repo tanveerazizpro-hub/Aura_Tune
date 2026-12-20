@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 1
-        versionName = "0.4.0"
+        versionName = "1.0.0"
     }
 
     buildTypes {
@@ -22,6 +22,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -32,6 +33,8 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.3")
+
     val composeBom = platform("androidx.compose:compose-bom:2026.03.01")
     implementation(composeBom)
 
@@ -42,4 +45,8 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
+
+    implementation("io.ktor:ktor-client-okhttp:3.6.0")
+    implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
+    implementation("com.github.teamnewpipe:newpipeextractor:v0.27.1")
 }
