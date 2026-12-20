@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -76,13 +77,19 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-private val AuraCharcoal = Color(0xFF121212)
-private val AuraCard = Color(0xFF1E1E1E)
-private val AuraChipInactive = Color(0xFF232323)
+private val AuraCharcoal = Color(0xFF0B0D0C)
+private val AuraCard = Color(0xFF171C18)
+private val AuraChipInactive = Color(0xFF1F2520)
 private val AuraNeonGreen = Color(0xFF39FF14)
 
 private val AuraTuneColorScheme = darkColorScheme(
@@ -94,13 +101,17 @@ private val AuraTuneColorScheme = darkColorScheme(
     onSurface = Color.White
 )
 
+private enum class MainTab(val label: String, val icon: String) {
+    FOR_YOU("For You", "✦"),
+    SEARCH("Search", "⌕"),
+    LIBRARY("Library", "♫")
+}
+
 private enum class LibraryFilter(val label: String) {
-    FOR_YOU("For You"),
     ALL("All"),
     FAVORITES("Favourites"),
     RECENT("Recent"),
-    PLAYLISTS("Playlists"),
-    ONLINE("Online")
+    PLAYLISTS("Playlists")
 }
 
 private enum class SortOption(val label: String) {
@@ -160,6 +171,7 @@ private fun AuraTunePlayerScreen() {
     val libraryPrefs = remember { LibraryPrefs(context) }
     val forYouPrefs = remember { ForYouPrefs(context) }
     val scope = rememberCoroutineScope()
+    val hazeState = rememberHazeState()
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -183,8 +195,9 @@ private fun AuraTunePlayerScreen() {
     var newPlaylistName by remember { mutableStateOf("") }
     var songForPlaylistDialog by remember { mutableStateOf<Song?>(null) }
 
+    var activeMainTab by remember { mutableStateOf(MainTab.FOR_YOU) }
     var searchQuery by remember { mutableStateOf("") }
-    var activeFilter by remember { mutableStateOf(LibraryFilter.FOR_YOU) }
+    var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var activeSort by remember { mutableStateOf(SortOption.TITLE) }
 
     // For You state
@@ -384,8 +397,8 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    LaunchedEffect(activeFilter) {
-        if (activeFilter == LibraryFilter.FOR_YOU && !forYouLoadedOnce && !forYouLoading) {
+    LaunchedEffect(activeMainTab) {
+        if (activeMainTab == MainTab.FOR_YOU && !forYouLoadedOnce && !forYouLoading) {
             loadForYouFeed()
         }
     }
@@ -557,7 +570,6 @@ private fun AuraTunePlayerScreen() {
                 val activeIds = selectedPlaylistName?.let { playlists[it] }.orEmpty()
                 songs.filter { activeIds.contains(it.id) }
             }
-            LibraryFilter.FOR_YOU, LibraryFilter.ONLINE -> emptyList()
         }
 
         val query = searchQuery.trim()
@@ -588,17 +600,51 @@ private fun AuraTunePlayerScreen() {
         currentSong?.durationMs?.coerceAtLeast(1L) ?: 1L
     }
 
+    val bottomScrollPadding = if (currentSong != null) 168.dp else 98.dp
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
+        // Captured background + scrolling content layer for true Liquid Glass refraction
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
+                .hazeSource(hazeState)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF132616), Color(0xFF0E1412), AuraCharcoal)
+                    )
+                )
         ) {
+            // Subtle ambient orbs so glass refraction visibly shifts as content moves
+            Box(
+                modifier = Modifier
+                    .size(260.dp)
+                    .align(Alignment.TopEnd)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(AuraNeonGreen.copy(alpha = 0.14f), Color.Transparent)
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(240.dp)
+                    .align(Alignment.BottomStart)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0xFF1DB954).copy(alpha = 0.10f), Color.Transparent)
+                        )
+                    )
+            )
+
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp)
             ) {
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Compact, clean header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -606,61 +652,49 @@ private fun AuraTunePlayerScreen() {
                 ) {
                     Column {
                         Text(
-                            text = "AuraTune",
-                            style = MaterialTheme.typography.headlineMedium,
+                            text = when (activeMainTab) {
+                                MainTab.FOR_YOU -> timeGreeting()
+                                MainTab.SEARCH -> "Search"
+                                MainTab.LIBRARY -> "Library"
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = Color.White
                         )
                         Text(
-                            text = when {
-                                activeFilter == LibraryFilter.FOR_YOU -> timeGreeting()
-                                activeFilter == LibraryFilter.ONLINE -> "${onlineResults.size} results"
-                                hasPermission -> "${displayedSongs.size} of ${songs.size} songs"
-                                else -> "Permission required"
+                            text = when (activeMainTab) {
+                                MainTab.FOR_YOU -> "AuraTune"
+                                MainTab.SEARCH -> "${onlineResults.size} results"
+                                MainTab.LIBRARY -> if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission needed"
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.65f)
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AuraNeonGreen.copy(alpha = 0.85f),
+                            fontWeight = FontWeight.Medium
                         )
                     }
 
-                    if (activeFilter == LibraryFilter.FOR_YOU) {
+                    if (activeMainTab == MainTab.FOR_YOU) {
                         Text(
-                            text = if (forYouLoading) "Loading..." else "↻ Refresh",
+                            text = if (forYouLoading) "Updating..." else "↻ Refresh",
                             color = if (forYouLoading) Color.White.copy(alpha = 0.5f) else AuraNeonGreen,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(AuraCard)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
                                 .clickable(enabled = !forYouLoading) {
                                     loadForYouFeed(selectedMood, refreshSeed = true)
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LibraryFilter.entries.forEach { filter ->
-                        AuraChip(
-                            label = filter.label,
-                            selected = activeFilter == filter,
-                            onClick = { activeFilter = filter }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when {
-                    activeFilter == LibraryFilter.FOR_YOU -> {
+                when (activeMainTab) {
+                    MainTab.FOR_YOU -> {
                         ForYouSection(
                             history = onlineHistory,
                             selectedMood = selectedMood,
@@ -670,6 +704,7 @@ private fun AuraTunePlayerScreen() {
                             isLoading = forYouLoading,
                             errorMessage = forYouError,
                             resolvingId = onlineResolvingId,
+                            bottomPadding = bottomScrollPadding,
                             onSelectMood = { mood ->
                                 selectedMood = mood
                                 loadForYouFeed(mood, refreshSeed = false)
@@ -679,329 +714,370 @@ private fun AuraTunePlayerScreen() {
                         )
                     }
 
-                    activeFilter == LibraryFilter.ONLINE -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OnlineSubTab.entries.forEach { tab ->
-                                AuraChip(
-                                    label = tab.label,
-                                    selected = onlineSubTab == tab,
-                                    onClick = {
-                                        if (onlineSubTab != tab) {
-                                            onlineSubTab = tab
-                                            if (onlineQuery.isNotBlank()) {
-                                                runOnlineSearch()
+                    MainTab.SEARCH -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OnlineSubTab.entries.forEach { tab ->
+                                    AuraChip(
+                                        label = tab.label,
+                                        selected = onlineSubTab == tab,
+                                        onClick = {
+                                            if (onlineSubTab != tab) {
+                                                onlineSubTab = tab
+                                                if (onlineQuery.isNotBlank()) {
+                                                    runOnlineSearch()
+                                                }
                                             }
                                         }
-                                    }
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = onlineQuery,
-                                onValueChange = { onlineQuery = it },
-                                placeholder = {
-                                    Text(
-                                        text = "Search music or paste link...",
-                                        color = Color.White.copy(alpha = 0.45f)
                                     )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = AuraNeonGreen,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    cursorColor = AuraNeonGreen,
-                                    focusedContainerColor = AuraCard,
-                                    unfocusedContainerColor = AuraCard
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = { runOnlineSearch() },
-                                enabled = !onlineLoading,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AuraNeonGreen,
-                                    contentColor = Color.Black
-                                ),
-                                shape = RoundedCornerShape(14.dp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                OutlinedTextField(
+                                    value = onlineQuery,
+                                    onValueChange = { onlineQuery = it },
+                                    placeholder = {
+                                        Text(
+                                            text = "Search music or paste link...",
+                                            color = Color.White.copy(alpha = 0.45f)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = AuraNeonGreen,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        cursorColor = AuraNeonGreen,
+                                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
+                                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = { runOnlineSearch() },
+                                    enabled = !onlineLoading,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AuraNeonGreen,
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 15.dp)
+                                ) {
+                                    Text(
+                                        text = "Go",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            onlineStatusMessage?.let { msg ->
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Search",
-                                    fontWeight = FontWeight.Bold
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AuraNeonGreen
                                 )
                             }
-                        }
 
-                        onlineStatusMessage?.let { msg ->
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AuraNeonGreen
-                            )
-                        }
-
-                        onlineError?.let { err ->
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFF8A8A)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        when {
-                            onlineLoading -> {
-                                Column(
-                                    modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    CircularProgressIndicator(color = AuraNeonGreen)
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = "Searching...",
-                                        color = Color.White.copy(alpha = 0.7f)
-                                    )
-                                }
+                            onlineError?.let { err ->
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFFF8A8A)
+                                )
                             }
 
-                            onlineResults.isEmpty() -> {
-                                Column(
-                                    modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "Type a title and tap Search.",
-                                        color = Color.White.copy(alpha = 0.7f),
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                }
-                            }
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                            else -> {
-                                LazyColumn(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(onlineResults, key = { it.id }) { song ->
-                                        OnlineAudioRow(
-                                            song = song,
-                                            isLoading = onlineResolvingId == song.id,
-                                            onClick = { playOnlineAudio(song) }
+                            when {
+                                onlineLoading -> {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        CircularProgressIndicator(color = AuraNeonGreen)
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = "Searching...",
+                                            color = Color.White.copy(alpha = 0.7f)
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
 
-                    !hasPermission -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "Allow access to your audio files to show your music library.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = { permissionLauncher.launch(audioPermission) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AuraNeonGreen,
-                                    contentColor = Color.Black
-                                )
-                            ) {
-                                Text(
-                                    text = "Allow Music Access",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    text = "Filter local songs...",
-                                    color = Color.White.copy(alpha = 0.45f)
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AuraNeonGreen,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = AuraNeonGreen,
-                                focusedContainerColor = AuraCard,
-                                unfocusedContainerColor = AuraCard
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        if (activeFilter == LibraryFilter.PLAYLISTS) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AuraChip(
-                                    label = "+ New",
-                                    selected = false,
-                                    onClick = {
-                                        newPlaylistName = ""
-                                        showCreatePlaylistDialog = true
-                                    }
-                                )
-                                playlists.keys.forEach { name ->
-                                    val count = playlists[name]?.size ?: 0
-                                    AuraChip(
-                                        label = "$name ($count)",
-                                        selected = selectedPlaylistName == name,
-                                        onClick = { selectedPlaylistName = name }
-                                    )
-                                }
-                                selectedPlaylistName?.let { activeName ->
-                                    Text(
-                                        text = "Delete",
-                                        color = Color(0xFFFF6B6B),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
+                                onlineResults.isEmpty() -> {
+                                    Column(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(Color(0xFF2B1C1C))
-                                            .clickable { deletePlaylist(activeName) }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    )
+                                            .fillMaxSize()
+                                            .padding(bottom = bottomScrollPadding),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "Find songs, artists, or paste a link.",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    }
+                                }
+
+                                else -> {
+                                    LazyColumn(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        contentPadding = PaddingValues(bottom = bottomScrollPadding)
+                                    ) {
+                                        items(onlineResults, key = { it.id }) { song ->
+                                            OnlineAudioRow(
+                                                song = song,
+                                                isLoading = onlineResolvingId == song.id,
+                                                onClick = { playOnlineAudio(song) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        if (activeFilter != LibraryFilter.RECENT) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Sort:",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.55f)
-                                )
-                                SortOption.entries.forEach { sort ->
-                                    AuraChip(
-                                        label = sort.label,
-                                        selected = activeSort == sort,
-                                        onClick = { activeSort = sort }
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (displayedSongs.isEmpty()) {
+                    MainTab.LIBRARY -> {
+                        if (!hasPermission) {
                             Column(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = bottomScrollPadding),
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                val emptyMessage = when {
-                                    songs.isEmpty() -> "No music files found on this device."
-                                    searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
-                                    activeFilter == LibraryFilter.FAVORITES -> "Tap ♡ on a song to save it to Favourites."
-                                    activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
-                                    activeFilter == LibraryFilter.PLAYLISTS && playlists.isEmpty() ->
-                                        "Tap + New to create your first playlist."
-                                    activeFilter == LibraryFilter.PLAYLISTS ->
-                                        "Tap + on any song in All to add it here."
-                                    else -> "No songs to show."
-                                }
                                 Text(
-                                    text = emptyMessage,
+                                    text = "Allow access to your audio files to show your music library.",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White.copy(alpha = 0.7f)
+                                    color = Color.White.copy(alpha = 0.85f)
                                 )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = { permissionLauncher.launch(audioPermission) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AuraNeonGreen,
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Text(
+                                        text = "Allow Music Access",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         } else {
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(displayedSongs, key = { it.id }) { song ->
-                                    val queueIndex = songs.indexOfFirst { it.id == song.id }
-                                    SongRow(
-                                        song = song,
-                                        isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
-                                        isFavorite = favoriteIds.contains(song.id),
-                                        onToggleFavorite = { toggleFavorite(song.id) },
-                                        onAddToPlaylist = { songForPlaylistDialog = song },
-                                        onClick = {
-                                            val activeController = controller
-                                            if (activeController != null && queueIndex >= 0) {
-                                                if (activeOnlineSong != null) {
-                                                    activeOnlineSong = null
-                                                    StreamHeaders.currentHeaders = emptyMap()
-                                                    val mediaItems = songs.map { localSong ->
-                                                        val metadata = MediaMetadata.Builder()
-                                                            .setTitle(localSong.title)
-                                                            .setArtist(localSong.artist)
-                                                            .setArtworkUri(localSong.albumArtUri)
-                                                            .build()
-                                                        MediaItem.Builder()
-                                                            .setMediaId(localSong.id.toString())
-                                                            .setUri(localSong.contentUri)
-                                                            .setMediaMetadata(metadata)
-                                                            .build()
-                                                    }
-                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
-                                                    activeController.prepare()
-                                                } else {
-                                                    activeController.seekTo(queueIndex, 0L)
-                                                }
-                                                currentIndex = queueIndex
-                                                currentPositionMs = 0L
-                                                totalDurationMs = song.durationMs
-                                                recordRecent(song.id)
-                                                activeController.play()
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    LibraryFilter.entries.forEach { filter ->
+                                        AuraChip(
+                                            label = filter.label,
+                                            selected = activeFilter == filter,
+                                            onClick = { activeFilter = filter }
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = {
+                                        Text(
+                                            text = "Filter your library...",
+                                            color = Color.White.copy(alpha = 0.45f)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = AuraNeonGreen,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        cursorColor = AuraNeonGreen,
+                                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
+                                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (activeFilter == LibraryFilter.PLAYLISTS) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AuraChip(
+                                            label = "+ New",
+                                            selected = false,
+                                            onClick = {
+                                                newPlaylistName = ""
+                                                showCreatePlaylistDialog = true
                                             }
+                                        )
+                                        playlists.keys.forEach { name ->
+                                            val count = playlists[name]?.size ?: 0
+                                            AuraChip(
+                                                label = "$name ($count)",
+                                                selected = selectedPlaylistName == name,
+                                                onClick = { selectedPlaylistName = name }
+                                            )
                                         }
-                                    )
+                                        selectedPlaylistName?.let { activeName ->
+                                            Text(
+                                                text = "Delete",
+                                                color = Color(0xFFFF6B6B),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Color(0xFF2B1C1C))
+                                                    .clickable { deletePlaylist(activeName) }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (activeFilter != LibraryFilter.RECENT) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Sort:",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White.copy(alpha = 0.55f)
+                                        )
+                                        SortOption.entries.forEach { sort ->
+                                            AuraChip(
+                                                label = sort.label,
+                                                selected = activeSort == sort,
+                                                onClick = { activeSort = sort }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                if (displayedSongs.isEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(bottom = bottomScrollPadding),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        val emptyMessage = when {
+                                            songs.isEmpty() -> "No music files found on this device."
+                                            searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
+                                            activeFilter == LibraryFilter.FAVORITES -> "Tap ♡ on a song to save it to Favourites."
+                                            activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
+                                            activeFilter == LibraryFilter.PLAYLISTS && playlists.isEmpty() ->
+                                                "Tap + New to create your first playlist."
+                                            activeFilter == LibraryFilter.PLAYLISTS ->
+                                                "Tap + on any song in All to add it here."
+                                            else -> "No songs to show."
+                                        }
+                                        Text(
+                                            text = emptyMessage,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = Color.White.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        contentPadding = PaddingValues(bottom = bottomScrollPadding)
+                                    ) {
+                                        items(displayedSongs, key = { it.id }) { song ->
+                                            val queueIndex = songs.indexOfFirst { it.id == song.id }
+                                            SongRow(
+                                                song = song,
+                                                isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
+                                                isFavorite = favoriteIds.contains(song.id),
+                                                onToggleFavorite = { toggleFavorite(song.id) },
+                                                onAddToPlaylist = { songForPlaylistDialog = song },
+                                                onClick = {
+                                                    val activeController = controller
+                                                    if (activeController != null && queueIndex >= 0) {
+                                                        if (activeOnlineSong != null) {
+                                                            activeOnlineSong = null
+                                                            StreamHeaders.currentHeaders = emptyMap()
+                                                            val mediaItems = songs.map { localSong ->
+                                                                val metadata = MediaMetadata.Builder()
+                                                                    .setTitle(localSong.title)
+                                                                    .setArtist(localSong.artist)
+                                                                    .setArtworkUri(localSong.albumArtUri)
+                                                                    .build()
+                                                                MediaItem.Builder()
+                                                                    .setMediaId(localSong.id.toString())
+                                                                    .setUri(localSong.contentUri)
+                                                                    .setMediaMetadata(metadata)
+                                                                    .build()
+                                                            }
+                                                            activeController.setMediaItems(mediaItems, queueIndex, 0L)
+                                                            activeController.prepare()
+                                                        } else {
+                                                            activeController.seekTo(queueIndex, 0L)
+                                                        }
+                                                        currentIndex = queueIndex
+                                                        currentPositionMs = 0L
+                                                        totalDurationMs = song.durationMs
+                                                        recordRecent(song.id)
+                                                        activeController.play()
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
 
+        // Floating Liquid Glass bottom dock (Mini-Player + Navigation Pill)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .safeDrawingPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             AnimatedVisibility(
                 visible = currentSong != null,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -1013,6 +1089,7 @@ private fun AuraTunePlayerScreen() {
                         isPlaying = isPlaying,
                         positionMs = currentPositionMs.coerceAtMost(effectiveDuration),
                         durationMs = effectiveDuration,
+                        hazeState = hazeState,
                         onOpenFullScreen = { showFullScreen = true },
                         onTogglePlayPause = {
                             controller?.let { activeController ->
@@ -1039,6 +1116,12 @@ private fun AuraTunePlayerScreen() {
                     )
                 }
             }
+
+            LiquidGlassNavBar(
+                activeTab = activeMainTab,
+                hazeState = hazeState,
+                onSelectTab = { activeMainTab = it }
+            )
         }
 
         AnimatedVisibility(
@@ -1221,6 +1304,60 @@ private fun AuraTunePlayerScreen() {
 }
 
 @Composable
+private fun LiquidGlassNavBar(
+    activeTab: MainTab,
+    hazeState: HazeState,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val pillShape = RoundedCornerShape(30.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .hazeGlass(
+                input = HazeInput.Sources(hazeState),
+                style = GlassStyle.regular.then {
+                    tint(Color(0xFF0E1410).copy(alpha = 0.44f))
+                    shape(pillShape)
+                }
+            )
+            .clip(pillShape)
+            .border(0.8.dp, Color.White.copy(alpha = 0.16f), pillShape)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MainTab.entries.forEach { tab ->
+            val selected = activeTab == tab
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        if (selected) AuraNeonGreen.copy(alpha = 0.18f) else Color.Transparent
+                    )
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = tab.icon,
+                    fontSize = 18.sp,
+                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.72f),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = tab.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.72f),
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ForYouSection(
     history: List<YtSong>,
     selectedMood: MoodMix,
@@ -1230,15 +1367,15 @@ private fun ForYouSection(
     isLoading: Boolean,
     errorMessage: String?,
     resolvingId: String?,
+    bottomPadding: androidx.compose.ui.unit.Dp,
     onSelectMood: (MoodMix) -> Unit,
     onPlayTrack: (YtSong) -> Unit,
     onRetry: () -> Unit
 ) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
-        // Mood Mixes strip
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -1264,7 +1401,6 @@ private fun ForYouSection(
             }
         }
 
-        // Quick Picks from recent online plays
         if (history.isNotEmpty()) {
             item {
                 val quickPicks = history.take(6).chunked(2)
@@ -1297,7 +1433,6 @@ private fun ForYouSection(
             }
         }
 
-        // Loading / Error state
         if (isLoading && recommended.isEmpty() && discover.isEmpty()) {
             item {
                 Column(
@@ -1321,8 +1456,9 @@ private fun ForYouSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AuraCard)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1338,7 +1474,6 @@ private fun ForYouSection(
             }
         }
 
-        // Recommended horizontal carousel
         if (recommended.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1370,7 +1505,6 @@ private fun ForYouSection(
             }
         }
 
-        // Mood discovery list
         if (discover.isNotEmpty()) {
             item {
                 Text(
@@ -1398,14 +1532,12 @@ private fun QuickPickCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF232C22), AuraCard)
-                )
-            )
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.12f), shape)
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1417,7 +1549,7 @@ private fun QuickPickCard(
             RemoteAlbumArt(
                 url = song.thumbnailUrl,
                 size = 52.dp,
-                cornerRadius = 8.dp
+                cornerRadius = 12.dp
             )
             if (isLoading) {
                 CircularProgressIndicator(
@@ -1446,22 +1578,24 @@ private fun ForYouPosterCard(
     isLoading: Boolean,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(AuraCard)
+            .width(140.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.12f), shape)
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(10.dp)
     ) {
         Box(
-            modifier = Modifier.size(116.dp),
+            modifier = Modifier.size(120.dp),
             contentAlignment = Alignment.Center
         ) {
             RemoteAlbumArt(
                 url = song.thumbnailUrl,
-                size = 116.dp,
-                cornerRadius = 10.dp
+                size = 120.dp,
+                cornerRadius = 12.dp
             )
             if (isLoading) {
                 CircularProgressIndicator(
@@ -1483,7 +1617,7 @@ private fun ForYouPosterCard(
         Text(
             text = song.artist,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.65f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1496,8 +1630,10 @@ private fun AuraChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val bgColor = if (selected) AuraNeonGreen else AuraChipInactive
-    val textColor = if (selected) Color.Black else Color.White.copy(alpha = 0.85f)
+    val shape = RoundedCornerShape(50)
+    val bgColor = if (selected) AuraNeonGreen else Color.White.copy(alpha = 0.08f)
+    val textColor = if (selected) Color.Black else Color.White.copy(alpha = 0.88f)
+    val borderColor = if (selected) Color.Transparent else Color.White.copy(alpha = 0.14f)
 
     Text(
         text = label,
@@ -1505,8 +1641,9 @@ private fun AuraChip(
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(shape)
             .background(bgColor)
+            .border(0.7.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     )
@@ -1518,11 +1655,13 @@ private fun OnlineAudioRow(
     isLoading: Boolean,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(AuraCard)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.10f), shape)
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1534,7 +1673,7 @@ private fun OnlineAudioRow(
             RemoteAlbumArt(
                 url = song.thumbnailUrl,
                 size = 48.dp,
-                cornerRadius = 8.dp
+                cornerRadius = 10.dp
             )
             if (isLoading) {
                 CircularProgressIndicator(
@@ -1580,14 +1719,17 @@ private fun SongRow(
     onAddToPlaylist: () -> Unit,
     onClick: () -> Unit
 ) {
-    val containerColor = if (isCurrent) Color(0xFF253322) else AuraCard
+    val shape = RoundedCornerShape(16.dp)
+    val containerColor = if (isCurrent) AuraNeonGreen.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f)
+    val borderColor = if (isCurrent) AuraNeonGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f)
     val titleColor = if (isCurrent) AuraNeonGreen else Color.White
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(containerColor)
+            .border(0.7.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1596,7 +1738,7 @@ private fun SongRow(
             contentUri = song.contentUri,
             albumArtUri = song.albumArtUri,
             size = 48.dp,
-            cornerRadius = 8.dp
+            cornerRadius = 10.dp
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
