@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -53,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val AuraCharcoal = Color(0xFF121212)
 private val AuraCard = Color(0xFF1E1E1E)
@@ -89,7 +93,8 @@ private enum class LibraryFilter(val label: String) {
     ALL("All"),
     FAVORITES("Favourites"),
     RECENT("Recent"),
-    PLAYLISTS("Playlists")
+    PLAYLISTS("Playlists"),
+    YT_MUSIC("YT Music")
 }
 
 private enum class SortOption(val label: String) {
@@ -119,6 +124,7 @@ class MainActivity : ComponentActivity() {
 private fun AuraTunePlayerScreen() {
     val context = LocalContext.current
     val libraryPrefs = remember { LibraryPrefs(context) }
+    val scope = rememberCoroutineScope()
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -146,6 +152,13 @@ private fun AuraTunePlayerScreen() {
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var activeSort by remember { mutableStateOf(SortOption.TITLE) }
 
+    // YT Music search state
+    var ytQuery by remember { mutableStateOf("") }
+    var ytResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
+    var ytLoading by remember { mutableStateOf(false) }
+    var ytError by remember { mutableStateOf<String?>(null) }
+    var ytStatusMessage by remember { mutableStateOf<String?>(null) }
+
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -153,7 +166,6 @@ private fun AuraTunePlayerScreen() {
     var totalDurationMs by remember { mutableLongStateOf(0L) }
     var showFullScreen by remember { mutableStateOf(false) }
 
-    // Request notification permission on Android 13+ so media controls appear
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
@@ -170,7 +182,6 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    // Connect to PlaybackService via MediaController
     DisposableEffect(context) {
         val sessionToken = SessionToken(
             context,
@@ -198,7 +209,6 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    // Sync UI state with MediaController events
     DisposableEffect(controller) {
         val activeController = controller ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
@@ -246,7 +256,6 @@ private fun AuraTunePlayerScreen() {
         hasPermission = granted
     }
 
-    // Load local songs and populate the service queue if empty
     LaunchedEffect(hasPermission, controller) {
         val activeController = controller ?: return@LaunchedEffect
         if (hasPermission) {
@@ -321,6 +330,27 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.savePlaylists(updated)
     }
 
+    fun runYtSearch() {
+        val q = ytQuery.trim()
+        if (q.isEmpty()) return
+        scope.launch {
+            ytLoading = true
+            ytError = null
+            ytStatusMessage = null
+            try {
+                ytResults = YouTubeMusicClient.searchSongs(q)
+                if (ytResults.isEmpty()) {
+                    ytError = "No songs found for \"$q\"."
+                }
+            } catch (e: Exception) {
+                ytError = "Search failed: ${e.message ?: "Unknown error"}"
+                ytResults = emptyList()
+            } finally {
+                ytLoading = false
+            }
+        }
+    }
+
     val displayedSongs = remember(
         songs,
         searchQuery,
@@ -342,6 +372,7 @@ private fun AuraTunePlayerScreen() {
                 val activeIds = selectedPlaylistName?.let { playlists[it] }.orEmpty()
                 songs.filter { activeIds.contains(it.id) }
             }
+            LibraryFilter.YT_MUSIC -> emptyList()
         }
 
         val query = searchQuery.trim()
@@ -390,14 +421,150 @@ private fun AuraTunePlayerScreen() {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission required",
+                    text = when {
+                        activeFilter == LibraryFilter.YT_MUSIC -> "${ytResults.size} YT Music results"
+                        hasPermission -> "${displayedSongs.size} of ${songs.size} songs"
+                        else -> "Permission required"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.65f)
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (!hasPermission) {
+                // Filter tabs always visible so you can use YT Music even without local files
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LibraryFilter.entries.forEach { filter ->
+                        AuraChip(
+                            label = filter.label,
+                            selected = activeFilter == filter,
+                            onClick = { activeFilter = filter }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (activeFilter == LibraryFilter.YT_MUSIC) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = ytQuery,
+                            onValueChange = { ytQuery = it },
+                            placeholder = {
+                                Text(
+                                    text = "Search YouTube Music...",
+                                    color = Color.White.copy(alpha = 0.45f)
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AuraNeonGreen,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = AuraNeonGreen,
+                                focusedContainerColor = AuraCard,
+                                unfocusedContainerColor = AuraCard
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { runYtSearch() },
+                            enabled = !ytLoading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AuraNeonGreen,
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "Search",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    ytStatusMessage?.let { msg ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AuraNeonGreen
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    when {
+                        ytLoading -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(color = AuraNeonGreen)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Searching YouTube Music...",
+                                    color = Color.White.copy(alpha = 0.7f)
+                                )
+                            }
+                        }
+
+                        ytError != null -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = ytError.orEmpty(),
+                                    color = Color(0xFFFF8A8A),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        ytResults.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Type a song name and tap Search.",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(ytResults, key = { it.id }) { song ->
+                                    YtSongRow(
+                                        song = song,
+                                        onClick = {
+                                            ytStatusMessage = "Found \"${song.title}\" (ID: ${song.id}). Streaming hooks up in Step 4!"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (!hasPermission) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.Center,
@@ -428,7 +595,7 @@ private fun AuraTunePlayerScreen() {
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                text = "Search title or artist...",
+                                text = "Filter local songs...",
                                 color = Color.White.copy(alpha = 0.45f)
                             )
                         },
@@ -445,23 +612,6 @@ private fun AuraTunePlayerScreen() {
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LibraryFilter.entries.forEach { filter ->
-                            AuraChip(
-                                label = filter.label,
-                                selected = activeFilter == filter,
-                                onClick = { activeFilter = filter }
-                            )
-                        }
-                    }
 
                     if (activeFilter == LibraryFilter.PLAYLISTS) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -815,6 +965,60 @@ private fun AuraChip(
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     )
+}
+
+@Composable
+private fun YtSongRow(
+    song: YtSong,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AuraCard)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF282828)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "♪",
+                color = AuraNeonGreen,
+                fontSize = 20.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = if (song.durationMs > 0L) formatDuration(song.durationMs) else "--:--",
+            style = MaterialTheme.typography.labelMedium,
+            color = AuraNeonGreen
+        )
+    }
 }
 
 @Composable
