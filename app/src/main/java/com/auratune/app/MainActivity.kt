@@ -396,7 +396,7 @@ private fun AuraTunePlayerScreen() {
                     artist = song.artist,
                     durationMs = song.durationMs,
                     contentUri = streamUri,
-                    albumArtUri = artUri
+                    albumArtUri = artUri ?: Uri.EMPTY
                 )
                 currentPositionMs = 0L
                 totalDurationMs = song.durationMs
