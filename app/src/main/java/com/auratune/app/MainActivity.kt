@@ -422,12 +422,6 @@ private fun AuraTunePlayerScreen() {
                     return@launch
                 }
 
-                if (stream.videoUrl.isNullOrBlank()) {
-                    ytStatusMessage = null
-                    ytError = "No video track available for \"${song.title}\". Tap the row to play audio."
-                    return@launch
-                }
-
                 controller?.pause()
                 ytStatusMessage = null
                 activeVideoStream = song to stream
