@@ -36,8 +36,7 @@ data class YtStream(
 data class YtVideoStream(
     val audioUrl: String,
     val videoUrl: String?,
-    val headers: Map<String, String>,
-    val videoHeight: Int? = null
+    val headers: Map<String, String>
 )
 
 object StreamHeaders {
@@ -268,8 +267,7 @@ object YouTubeMusicClient {
                 return@withContext YtVideoStream(
                     audioUrl = stream.audioUrl,
                     videoUrl = stream.videoUrl,
-                    headers = stream.headers,
-                    videoHeight = stream.videoHeight
+                    headers = stream.headers
                 )
             }
         }
