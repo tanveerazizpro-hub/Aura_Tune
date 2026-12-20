@@ -13,9 +13,7 @@ dependencyResolutionManagement {
         mavenCentral()
         maven("https://jitpack.io") {
             content {
-                includeGroup("com.github.MetrolistGroup.innertubex")
-                includeGroup("com.github.MetrolistGroup.quackjs")
-                includeGroup("com.github.teamnewpipe")
+                includeGroupByRegex("com\\.github\\..*")
             }
         }
     }
