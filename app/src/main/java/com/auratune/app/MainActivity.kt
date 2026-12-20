@@ -333,27 +333,6 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.savePlaylists(updated)
     }
 
-    fun runYtSearch() {
-        val q = ytQuery.trim()
-        if (q.isEmpty()) return
-        scope.launch {
-            ytLoading = true
-            ytError = null
-            ytStatusMessage = null
-            try {
-                ytResults = YouTubeMusicClient.searchSongs(q)
-                if (ytResults.isEmpty()) {
-                    ytError = "No songs found for \"$q\"."
-                }
-            } catch (e: Exception) {
-                ytError = "Search failed: ${e.message ?: "Unknown error"}"
-                ytResults = emptyList()
-            } finally {
-                ytLoading = false
-            }
-        }
-    }
-
     fun playYtSong(song: YtSong) {
         val activeController = controller ?: return
         scope.launch {
@@ -410,6 +389,42 @@ private fun AuraTunePlayerScreen() {
                 ytError = "Stream failed: ${e.message ?: "Unknown error"}"
             } finally {
                 ytResolvingId = null
+            }
+        }
+    }
+
+    fun runYtSearch() {
+        val q = ytQuery.trim()
+        if (q.isEmpty()) return
+
+        val directVideoId = YouTubeMusicClient.extractVideoId(q)
+        if (directVideoId != null) {
+            playYtSong(
+                YtSong(
+                    id = directVideoId,
+                    title = "YouTube Audio ($directVideoId)",
+                    artist = "YouTube",
+                    durationMs = 0L,
+                    thumbnailUrl = "https://i.ytimg.com/vi/$directVideoId/hqdefault.jpg"
+                )
+            )
+            return
+        }
+
+        scope.launch {
+            ytLoading = true
+            ytError = null
+            ytStatusMessage = null
+            try {
+                ytResults = YouTubeMusicClient.searchSongs(q)
+                if (ytResults.isEmpty()) {
+                    ytError = "No songs found for \"$q\"."
+                }
+            } catch (e: Exception) {
+                ytError = "Search failed: ${e.message ?: "Unknown error"}"
+                ytResults = emptyList()
+            } finally {
+                ytLoading = false
             }
         }
     }
@@ -523,7 +538,7 @@ private fun AuraTunePlayerScreen() {
                             onValueChange = { ytQuery = it },
                             placeholder = {
                                 Text(
-                                    text = "Search YouTube Music...",
+                                    text = "Search song or paste YT link...",
                                     color = Color.White.copy(alpha = 0.45f)
                                 )
                             },
