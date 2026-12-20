@@ -95,7 +95,7 @@ private enum class LibraryFilter(val label: String) {
     FAVORITES("Favourites"),
     RECENT("Recent"),
     PLAYLISTS("Playlists"),
-    YT_MUSIC("YT Music")
+    ONLINE("Online")
 }
 
 private enum class SortOption(val label: String) {
@@ -104,9 +104,9 @@ private enum class SortOption(val label: String) {
     DURATION("Duration")
 }
 
-private enum class YtSubTab(val label: String) {
-    SONGS("Songs"),
-    VIDEOS("Videos")
+private enum class OnlineSubTab(val label: String) {
+    MUSIC("Music"),
+    CLIPS("Clips")
 }
 
 class MainActivity : ComponentActivity() {
@@ -158,17 +158,15 @@ private fun AuraTunePlayerScreen() {
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var activeSort by remember { mutableStateOf(SortOption.TITLE) }
 
-    // YT Music state
-    var ytQuery by remember { mutableStateOf("") }
-    var ytSubTab by remember { mutableStateOf(YtSubTab.SONGS) }
-    var ytResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
-    var ytLoading by remember { mutableStateOf(false) }
-    var ytResolvingId by remember { mutableStateOf<String?>(null) }
-    var ytVideoResolvingId by remember { mutableStateOf<String?>(null) }
-    var ytError by remember { mutableStateOf<String?>(null) }
-    var ytStatusMessage by remember { mutableStateOf<String?>(null) }
+    // Online audio state
+    var onlineQuery by remember { mutableStateOf("") }
+    var onlineSubTab by remember { mutableStateOf(OnlineSubTab.MUSIC) }
+    var onlineResults by remember { mutableStateOf<List<YtSong>>(emptyList()) }
+    var onlineLoading by remember { mutableStateOf(false) }
+    var onlineResolvingId by remember { mutableStateOf<String?>(null) }
+    var onlineError by remember { mutableStateOf<String?>(null) }
+    var onlineStatusMessage by remember { mutableStateOf<String?>(null) }
     var activeOnlineSong by remember { mutableStateOf<Song?>(null) }
-    var activeVideoStream by remember { mutableStateOf<Pair<YtSong, YtVideoStream>?>(null) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -341,23 +339,17 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.savePlaylists(updated)
     }
 
-    fun playYtSong(song: YtSong) {
+    fun playOnlineAudio(song: YtSong) {
         val activeController = controller ?: return
         scope.launch {
-            ytResolvingId = song.id
-            ytError = null
-            ytStatusMessage = "Loading stream for \"${song.title}\"..."
+            onlineResolvingId = song.id
+            onlineError = null
+            onlineStatusMessage = "Loading \"${song.title}\"..."
             try {
                 val stream = YouTubeMusicClient.resolveStream(song.id)
                 if (stream == null) {
-                    ytStatusMessage = null
-                    ytError = "Could not extract audio stream for \"${song.title}\"."
-                    return@launch
-                }
-
-                if (stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
-                    ytStatusMessage = null
-                    ytError = "Stream returned SABR format (sabr://), which ExoPlayer cannot play directly."
+                    onlineStatusMessage = null
+                    onlineError = "Could not load audio for \"${song.title}\"."
                     return@launch
                 }
 
@@ -372,7 +364,7 @@ private fun AuraTunePlayerScreen() {
                     .build()
 
                 val mediaItem = MediaItem.Builder()
-                    .setMediaId("yt:${song.id}")
+                    .setMediaId("online:${song.id}")
                     .setUri(streamUri)
                     .setMediaMetadata(metadata)
                     .build()
@@ -391,87 +383,51 @@ private fun AuraTunePlayerScreen() {
                 activeController.setMediaItem(mediaItem)
                 activeController.prepare()
                 activeController.play()
-                ytStatusMessage = "Playing \"${song.title}\""
+                onlineStatusMessage = "Playing \"${song.title}\""
             } catch (e: Exception) {
-                ytStatusMessage = null
-                ytError = "Stream failed: ${e.message ?: "Unknown error"}"
+                onlineStatusMessage = null
+                onlineError = "Playback failed: ${e.message ?: "Unknown error"}"
             } finally {
-                ytResolvingId = null
+                onlineResolvingId = null
             }
         }
     }
 
-    fun watchYtVideo(song: YtSong) {
-        scope.launch {
-            ytVideoResolvingId = song.id
-            ytError = null
-            ytStatusMessage = "Loading video for \"${song.title}\"..."
-            try {
-                val stream = YouTubeMusicClient.resolveVideoStream(song.id)
-                if (stream == null) {
-                    ytStatusMessage = null
-                    ytError = "Could not extract video stream for \"${song.title}\"."
-                    return@launch
-                }
-
-                if (stream.audioUrl.startsWith("sabr://", ignoreCase = true) ||
-                    stream.videoUrl?.startsWith("sabr://", ignoreCase = true) == true
-                ) {
-                    ytStatusMessage = null
-                    ytError = "Video returned SABR format (sabr://), which ExoPlayer cannot play directly."
-                    return@launch
-                }
-
-                controller?.pause()
-                ytStatusMessage = null
-                activeVideoStream = song to stream
-            } catch (e: Exception) {
-                ytStatusMessage = null
-                ytError = "Video failed: ${e.message ?: "Unknown error"}"
-            } finally {
-                ytVideoResolvingId = null
-            }
-        }
-    }
-
-    fun runYtSearch() {
-        val q = ytQuery.trim()
+    fun runOnlineSearch() {
+        val q = onlineQuery.trim()
         if (q.isEmpty()) return
 
-        val directVideoId = YouTubeMusicClient.extractVideoId(q)
-        if (directVideoId != null) {
-            val directItem = YtSong(
-                id = directVideoId,
-                title = "YouTube Video ($directVideoId)",
-                artist = "YouTube",
-                durationMs = 0L,
-                thumbnailUrl = "https://i.ytimg.com/vi/$directVideoId/hqdefault.jpg"
+        val directId = YouTubeMusicClient.extractVideoId(q)
+        if (directId != null) {
+            playOnlineAudio(
+                YtSong(
+                    id = directId,
+                    title = "Online Audio",
+                    artist = "Online",
+                    durationMs = 0L,
+                    thumbnailUrl = "https://i.ytimg.com/vi/$directId/hqdefault.jpg"
+                )
             )
-            if (ytSubTab == YtSubTab.VIDEOS) {
-                watchYtVideo(directItem)
-            } else {
-                playYtSong(directItem)
-            }
             return
         }
 
         scope.launch {
-            ytLoading = true
-            ytError = null
-            ytStatusMessage = null
+            onlineLoading = true
+            onlineError = null
+            onlineStatusMessage = null
             try {
-                ytResults = when (ytSubTab) {
-                    YtSubTab.SONGS -> YouTubeMusicClient.searchSongs(q)
-                    YtSubTab.VIDEOS -> YouTubeMusicClient.searchVideos(q)
+                onlineResults = when (onlineSubTab) {
+                    OnlineSubTab.MUSIC -> YouTubeMusicClient.searchSongs(q)
+                    OnlineSubTab.CLIPS -> YouTubeMusicClient.searchVideos(q)
                 }
-                if (ytResults.isEmpty()) {
-                    ytError = "No results found for \"$q\"."
+                if (onlineResults.isEmpty()) {
+                    onlineError = "No results found for \"$q\"."
                 }
             } catch (e: Exception) {
-                ytError = "Search failed: ${e.message ?: "Unknown error"}"
-                ytResults = emptyList()
+                onlineError = "Search failed: ${e.message ?: "Unknown error"}"
+                onlineResults = emptyList()
             } finally {
-                ytLoading = false
+                onlineLoading = false
             }
         }
     }
@@ -497,7 +453,7 @@ private fun AuraTunePlayerScreen() {
                 val activeIds = selectedPlaylistName?.let { playlists[it] }.orEmpty()
                 songs.filter { activeIds.contains(it.id) }
             }
-            LibraryFilter.YT_MUSIC -> emptyList()
+            LibraryFilter.ONLINE -> emptyList()
         }
 
         val query = searchQuery.trim()
@@ -547,7 +503,7 @@ private fun AuraTunePlayerScreen() {
                 )
                 Text(
                     text = when {
-                        activeFilter == LibraryFilter.YT_MUSIC -> "${ytResults.size} YT Music results"
+                        activeFilter == LibraryFilter.ONLINE -> "${onlineResults.size} results"
                         hasPermission -> "${displayedSongs.size} of ${songs.size} songs"
                         else -> "Permission required"
                     },
@@ -574,20 +530,20 @@ private fun AuraTunePlayerScreen() {
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (activeFilter == LibraryFilter.YT_MUSIC) {
+                if (activeFilter == LibraryFilter.ONLINE) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        YtSubTab.entries.forEach { tab ->
+                        OnlineSubTab.entries.forEach { tab ->
                             AuraChip(
                                 label = tab.label,
-                                selected = ytSubTab == tab,
+                                selected = onlineSubTab == tab,
                                 onClick = {
-                                    if (ytSubTab != tab) {
-                                        ytSubTab = tab
-                                        if (ytQuery.isNotBlank()) {
-                                            runYtSearch()
+                                    if (onlineSubTab != tab) {
+                                        onlineSubTab = tab
+                                        if (onlineQuery.isNotBlank()) {
+                                            runOnlineSearch()
                                         }
                                     }
                                 }
@@ -603,11 +559,11 @@ private fun AuraTunePlayerScreen() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
-                            value = ytQuery,
-                            onValueChange = { ytQuery = it },
+                            value = onlineQuery,
+                            onValueChange = { onlineQuery = it },
                             placeholder = {
                                 Text(
-                                    text = "Search song or paste YT link...",
+                                    text = "Search music or paste link...",
                                     color = Color.White.copy(alpha = 0.45f)
                                 )
                             },
@@ -625,8 +581,8 @@ private fun AuraTunePlayerScreen() {
                             modifier = Modifier.weight(1f)
                         )
                         Button(
-                            onClick = { runYtSearch() },
-                            enabled = !ytLoading,
+                            onClick = { runOnlineSearch() },
+                            enabled = !onlineLoading,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = AuraNeonGreen,
                                 contentColor = Color.Black
@@ -640,7 +596,7 @@ private fun AuraTunePlayerScreen() {
                         }
                     }
 
-                    ytStatusMessage?.let { msg ->
+                    onlineStatusMessage?.let { msg ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = msg,
@@ -649,7 +605,7 @@ private fun AuraTunePlayerScreen() {
                         )
                     }
 
-                    ytError?.let { err ->
+                    onlineError?.let { err ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = err,
@@ -661,7 +617,7 @@ private fun AuraTunePlayerScreen() {
                     Spacer(modifier = Modifier.height(12.dp))
 
                     when {
-                        ytLoading -> {
+                        onlineLoading -> {
                             Column(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.Center,
@@ -670,20 +626,20 @@ private fun AuraTunePlayerScreen() {
                                 CircularProgressIndicator(color = AuraNeonGreen)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "Searching YouTube Music...",
+                                    text = "Searching...",
                                     color = Color.White.copy(alpha = 0.7f)
                                 )
                             }
                         }
 
-                        ytResults.isEmpty() -> {
+                        onlineResults.isEmpty() -> {
                             Column(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "Type a song name and tap Search.",
+                                    text = "Type a title and tap Search.",
                                     color = Color.White.copy(alpha = 0.7f),
                                     style = MaterialTheme.typography.bodyLarge
                                 )
@@ -694,14 +650,11 @@ private fun AuraTunePlayerScreen() {
                             LazyColumn(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(ytResults, key = { it.id }) { song ->
-                                    YtSongRow(
+                                items(onlineResults, key = { it.id }) { song ->
+                                    OnlineAudioRow(
                                         song = song,
-                                        isLoading = ytResolvingId == song.id,
-                                        showWatchButton = ytSubTab == YtSubTab.VIDEOS,
-                                        isVideoLoading = ytVideoResolvingId == song.id,
-                                        onWatchVideo = { watchYtVideo(song) },
-                                        onClick = { playYtSong(song) }
+                                        isLoading = onlineResolvingId == song.id,
+                                        onClick = { playOnlineAudio(song) }
                                     )
                                 }
                             }
@@ -997,14 +950,6 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
-        activeVideoStream?.let { (videoSong, videoStream) ->
-            VideoPlayerOverlay(
-                song = videoSong,
-                stream = videoStream,
-                onClose = { activeVideoStream = null }
-            )
-        }
-
         if (showCreatePlaylistDialog) {
             AlertDialog(
                 onDismissRequest = { showCreatePlaylistDialog = false },
@@ -1144,12 +1089,9 @@ private fun AuraChip(
 }
 
 @Composable
-private fun YtSongRow(
+private fun OnlineAudioRow(
     song: YtSong,
     isLoading: Boolean,
-    showWatchButton: Boolean,
-    isVideoLoading: Boolean,
-    onWatchVideo: () -> Unit,
     onClick: () -> Unit
 ) {
     Row(
@@ -1157,7 +1099,7 @@ private fun YtSongRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(AuraCard)
-            .clickable(enabled = !isLoading && !isVideoLoading, onClick = onClick)
+            .clickable(enabled = !isLoading, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1197,32 +1139,6 @@ private fun YtSongRow(
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
-        if (showWatchButton) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(AuraNeonGreen)
-                    .clickable(enabled = !isVideoLoading, onClick = onWatchVideo)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isVideoLoading) {
-                    CircularProgressIndicator(
-                        color = Color.Black,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else {
-                    Text(
-                        text = "Watch",
-                        color = Color.Black,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-        }
         Text(
             text = if (song.durationMs > 0L) formatDuration(song.durationMs) else "--:--",
             style = MaterialTheme.typography.labelMedium,
