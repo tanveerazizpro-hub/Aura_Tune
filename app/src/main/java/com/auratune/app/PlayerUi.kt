@@ -236,6 +236,7 @@ fun FullScreenNowPlaying(
     isFavorite: Boolean,
     shuffleEnabled: Boolean,
     repeatMode: RepeatMode,
+    sleepTimerLabel: String? = null,
     onClose: () -> Unit,
     onSeek: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -244,7 +245,8 @@ fun FullScreenNowPlaying(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit
+    onCycleRepeat: () -> Unit,
+    onOpenSleepTimer: () -> Unit = {}
 ) {
     val playerHazeState = rememberHazeState()
     val infoCardShape = RoundedCornerShape(26.dp)
@@ -547,7 +549,7 @@ fun FullScreenNowPlaying(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // High-gloss Liquid Glass control deck with Seek, Shuffle, Prev, Play, Next, Repeat
+            // High-gloss Liquid Glass control deck with Seek, Shuffle, Prev, Play, Next, Repeat & Sleep Timer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -705,6 +707,47 @@ fun FullScreenNowPlaying(
                             color = if (repeatActive) AuraGreen else Color.White.copy(alpha = 0.8f),
                             fontSize = if (repeatMode == RepeatMode.ONE) 13.sp else 18.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Sleep Timer pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    val timerActive = sleepTimerLabel != null
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (timerActive) AuraGreen.copy(alpha = 0.18f)
+                                else Color.White.copy(alpha = 0.08f)
+                            )
+                            .border(
+                                width = 0.75.dp,
+                                color = if (timerActive) AuraGreen.copy(alpha = 0.55f)
+                                else Color.White.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onOpenSleepTimer)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "⏾",
+                            color = if (timerActive) AuraGreen else Color.White.copy(alpha = 0.8f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = sleepTimerLabel ?: "Sleep Timer",
+                            color = if (timerActive) AuraGreen else Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (timerActive) FontWeight.Bold else FontWeight.Medium
                         )
                     }
                 }
