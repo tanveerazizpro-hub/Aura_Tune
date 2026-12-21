@@ -182,6 +182,16 @@ private fun AuraTunePlayerScreen() {
     var newPlaylistName by remember { mutableStateOf("") }
     var songForPlaylistDialog by remember { mutableStateOf<Song?>(null) }
 
+    // Online Favourites & Playlists state
+    var onlineFavorites by remember { mutableStateOf(forYouPrefs.loadOnlineFavorites()) }
+    var onlinePlaylists by remember { mutableStateOf(forYouPrefs.loadOnlinePlaylists()) }
+    var selectedOnlinePlaylistName by remember {
+        mutableStateOf<String?>(onlinePlaylists.keys.firstOrNull())
+    }
+    var showCreateOnlinePlaylistDialog by remember { mutableStateOf(false) }
+    var newOnlinePlaylistName by remember { mutableStateOf("") }
+    var onlineSongForPlaylistDialog by remember { mutableStateOf<YtSong?>(null) }
+
     var activeMainTab by remember { mutableStateOf(MainTab.FOR_YOU) }
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -217,6 +227,9 @@ private fun AuraTunePlayerScreen() {
     var showFullScreen by remember { mutableStateOf(false) }
 
     val isOnlineActive by rememberUpdatedState(activeOnlineSong != null)
+    val onlineFavoriteIds = remember(onlineFavorites) {
+        onlineFavorites.map { it.id }.toSet()
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -416,6 +429,16 @@ private fun AuraTunePlayerScreen() {
         libraryPrefs.saveFavorites(updated)
     }
 
+    fun toggleOnlineFavorite(song: YtSong) {
+        val updated = if (onlineFavorites.any { it.id == song.id }) {
+            onlineFavorites.filterNot { it.id == song.id }
+        } else {
+            listOf(song) + onlineFavorites
+        }
+        onlineFavorites = updated
+        forYouPrefs.saveOnlineFavorites(updated)
+    }
+
     fun createPlaylist(rawName: String) {
         val cleanName = rawName.replace(";", " ").replace("|", " ").trim()
         if (cleanName.isNotEmpty() && !playlists.containsKey(cleanName)) {
@@ -446,6 +469,43 @@ private fun AuraTunePlayerScreen() {
         updated[playlistName] = updatedSet
         playlists = updated
         libraryPrefs.savePlaylists(updated)
+    }
+
+    fun createOnlinePlaylist(rawName: String) {
+        val cleanName = rawName
+            .replace("|||", " ")
+            .replace(";;;", " ")
+            .replace(":::", " ")
+            .replace("###", " ")
+            .trim()
+        if (cleanName.isNotEmpty() && !onlinePlaylists.containsKey(cleanName)) {
+            val updated = LinkedHashMap(onlinePlaylists)
+            updated[cleanName] = emptyList()
+            onlinePlaylists = updated
+            selectedOnlinePlaylistName = cleanName
+            forYouPrefs.saveOnlinePlaylists(updated)
+        }
+    }
+
+    fun deleteOnlinePlaylist(name: String) {
+        val updated = LinkedHashMap(onlinePlaylists)
+        updated.remove(name)
+        onlinePlaylists = updated
+        selectedOnlinePlaylistName = updated.keys.firstOrNull()
+        forYouPrefs.saveOnlinePlaylists(updated)
+    }
+
+    fun toggleSongInOnlinePlaylist(playlistName: String, song: YtSong) {
+        val currentList = onlinePlaylists[playlistName] ?: return
+        val updatedList = if (currentList.any { it.id == song.id }) {
+            currentList.filterNot { it.id == song.id }
+        } else {
+            currentList + song
+        }
+        val updated = LinkedHashMap(onlinePlaylists)
+        updated[playlistName] = updatedList
+        onlinePlaylists = updated
+        forYouPrefs.saveOnlinePlaylists(updated)
     }
 
     fun playOnlineAudio(song: YtSong, queueSource: List<YtSong>? = null) {
@@ -691,6 +751,27 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    val filteredOnlineFavorites = remember(onlineFavorites, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) onlineFavorites
+        else onlineFavorites.filter {
+            it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
+        }
+    }
+
+    val displayedOnlinePlaylistSongs = remember(
+        onlinePlaylists,
+        selectedOnlinePlaylistName,
+        searchQuery
+    ) {
+        val list = selectedOnlinePlaylistName?.let { onlinePlaylists[it] }.orEmpty()
+        val q = searchQuery.trim()
+        if (q.isEmpty()) list
+        else list.filter {
+            it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
+        }
+    }
+
     val currentSong = activeOnlineSong ?: songs.getOrNull(currentIndex)
     val effectiveDuration = if (totalDurationMs > 0L) {
         totalDurationMs
@@ -773,7 +854,11 @@ private fun AuraTunePlayerScreen() {
                             text = when (activeMainTab) {
                                 MainTab.FOR_YOU -> "AuraTune"
                                 MainTab.SEARCH -> "${onlineResults.size} results"
-                                MainTab.LIBRARY -> if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission needed"
+                                MainTab.LIBRARY -> when (activeFilter) {
+                                    LibraryFilter.FAVORITES -> "${onlineFavorites.size} online · ${displayedSongs.size} local"
+                                    LibraryFilter.PLAYLISTS -> "${onlinePlaylists.size} online · ${playlists.size} local"
+                                    else -> if (hasPermission) "${displayedSongs.size} of ${songs.size} songs" else "Permission needed"
+                                }
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = AuraNeonGreen.copy(alpha = 0.9f),
@@ -824,6 +909,7 @@ private fun AuraTunePlayerScreen() {
                             basisLabel = forYouBasisLabel,
                             recommended = forYouRecommended,
                             discover = forYouDiscover,
+                            favoriteIds = onlineFavoriteIds,
                             isLoading = forYouLoading,
                             errorMessage = forYouError,
                             resolvingId = onlineResolvingId,
@@ -831,6 +917,8 @@ private fun AuraTunePlayerScreen() {
                             onPlayTrack = { song, queue ->
                                 playOnlineAudio(song, queueSource = queue)
                             },
+                            onToggleFavorite = { toggleOnlineFavorite(it) },
+                            onAddToPlaylist = { onlineSongForPlaylistDialog = it },
                             onRetry = { loadForYouFeed(refreshSeed = true) }
                         )
                     }
@@ -964,6 +1052,9 @@ private fun AuraTunePlayerScreen() {
                                             OnlineAudioRow(
                                                 song = song,
                                                 isLoading = onlineResolvingId == song.id,
+                                                isFavorite = onlineFavoriteIds.contains(song.id),
+                                                onToggleFavorite = { toggleOnlineFavorite(song) },
+                                                onAddToPlaylist = { onlineSongForPlaylistDialog = song },
                                                 onClick = {
                                                     playOnlineAudio(song, queueSource = onlineResults)
                                                 }
@@ -976,214 +1067,477 @@ private fun AuraTunePlayerScreen() {
                     }
 
                     MainTab.LIBRARY -> {
-                        if (!hasPermission) {
-                            Column(
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(bottom = bottomScrollPadding),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Allow access to your audio files to show your music library.",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(
-                                    onClick = { permissionLauncher.launch(audioPermission) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = AuraNeonGreen,
-                                        contentColor = Color.Black
-                                    ),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Text(
-                                        text = "Allow Music Access",
-                                        fontWeight = FontWeight.SemiBold
+                                LibraryFilter.entries.forEach { filter ->
+                                    AuraChip(
+                                        label = filter.label,
+                                        selected = activeFilter == filter,
+                                        onClick = { activeFilter = filter }
                                     )
                                 }
                             }
-                        } else {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    LibraryFilter.entries.forEach { filter ->
-                                        AuraChip(
-                                            label = filter.label,
-                                            selected = activeFilter == filter,
-                                            onClick = { activeFilter = filter }
-                                        )
-                                    }
-                                }
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                                OutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    placeholder = {
-                                        Text(
-                                            text = "Filter your library...",
-                                            color = Color.White.copy(alpha = 0.45f)
-                                        )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AuraNeonGreen,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        cursorColor = AuraNeonGreen,
-                                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Filter your library...",
+                                        color = Color.White.copy(alpha = 0.45f)
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = AuraNeonGreen,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    cursorColor = AuraNeonGreen,
+                                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                                    unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                                if (activeFilter == LibraryFilter.PLAYLISTS) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        AuraChip(
-                                            label = "+ New",
-                                            selected = false,
-                                            onClick = {
-                                                newPlaylistName = ""
-                                                showCreatePlaylistDialog = true
-                                            }
-                                        )
-                                        playlists.keys.forEach { name ->
-                                            val count = playlists[name]?.size ?: 0
-                                            AuraChip(
-                                                label = "$name ($count)",
-                                                selected = selectedPlaylistName == name,
-                                                onClick = { selectedPlaylistName = name }
-                                            )
-                                        }
-                                        selectedPlaylistName?.let { activeName ->
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            when (activeFilter) {
+                                LibraryFilter.FAVORITES -> {
+                                    val showEmpty = filteredOnlineFavorites.isEmpty() && displayedSongs.isEmpty()
+                                    if (showEmpty) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(bottom = bottomScrollPadding),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
                                             Text(
-                                                text = "Delete",
-                                                color = Color(0xFFFF6B6B),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
-                                                    .background(Color(0xFF2B1C1C))
-                                                    .clickable { deletePlaylist(activeName) }
-                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                text = "Tap ♡ on any song to save it to Favourites.",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = Color.White.copy(alpha = 0.7f)
                                             )
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(bottom = bottomScrollPadding)
+                                        ) {
+                                            if (filteredOnlineFavorites.isNotEmpty()) {
+                                                item {
+                                                    Text(
+                                                        text = "Online Favourites",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = AuraNeonGreen
+                                                    )
+                                                }
+                                                items(
+                                                    filteredOnlineFavorites,
+                                                    key = { "fav_online_${it.id}" }
+                                                ) { song ->
+                                                    OnlineAudioRow(
+                                                        song = song,
+                                                        isLoading = onlineResolvingId == song.id,
+                                                        isFavorite = true,
+                                                        onToggleFavorite = { toggleOnlineFavorite(song) },
+                                                        onAddToPlaylist = { onlineSongForPlaylistDialog = song },
+                                                        onClick = {
+                                                            playOnlineAudio(
+                                                                song,
+                                                                queueSource = filteredOnlineFavorites
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+
+                                            if (hasPermission && displayedSongs.isNotEmpty()) {
+                                                item {
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = "Local Favourites",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White.copy(alpha = 0.85f)
+                                                    )
+                                                }
+                                                items(displayedSongs, key = { "fav_local_${it.id}" }) { song ->
+                                                    val queueIndex = songs.indexOfFirst { it.id == song.id }
+                                                    SongRow(
+                                                        song = song,
+                                                        isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
+                                                        isFavorite = favoriteIds.contains(song.id),
+                                                        onToggleFavorite = { toggleFavorite(song.id) },
+                                                        onAddToPlaylist = { songForPlaylistDialog = song },
+                                                        onClick = {
+                                                            val activeController = controller
+                                                            if (activeController != null && queueIndex >= 0) {
+                                                                if (activeOnlineSong != null) {
+                                                                    activeOnlineSong = null
+                                                                    onlineQueue = emptyList()
+                                                                    onlineQueueIndex = -1
+                                                                    StreamHeaders.currentHeaders = emptyMap()
+                                                                    val mediaItems = songs.map { localSong ->
+                                                                        val metadata = MediaMetadata.Builder()
+                                                                            .setTitle(localSong.title)
+                                                                            .setArtist(localSong.artist)
+                                                                            .setArtworkUri(localSong.albumArtUri)
+                                                                            .build()
+                                                                        MediaItem.Builder()
+                                                                            .setMediaId(localSong.id.toString())
+                                                                            .setUri(localSong.contentUri)
+                                                                            .setMediaMetadata(metadata)
+                                                                            .build()
+                                                                    }
+                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
+                                                                    activeController.prepare()
+                                                                } else {
+                                                                    activeController.seekTo(queueIndex, 0L)
+                                                                }
+                                                                currentIndex = queueIndex
+                                                                currentPositionMs = 0L
+                                                                totalDurationMs = song.durationMs
+                                                                recordRecent(song.id)
+                                                                activeController.play()
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
-                                if (activeFilter != LibraryFilter.RECENT) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Sort:",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White.copy(alpha = 0.55f)
-                                        )
-                                        SortOption.entries.forEach { sort ->
-                                            AuraChip(
-                                                label = sort.label,
-                                                selected = activeSort == sort,
-                                                onClick = { activeSort = sort }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                if (displayedSongs.isEmpty()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(bottom = bottomScrollPadding),
-                                        verticalArrangement = Arrangement.Center,
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        val emptyMessage = when {
-                                            songs.isEmpty() -> "No music files found on this device."
-                                            searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
-                                            activeFilter == LibraryFilter.FAVORITES -> "Tap ♡ on a song to save it to Favourites."
-                                            activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
-                                            activeFilter == LibraryFilter.PLAYLISTS && playlists.isEmpty() ->
-                                                "Tap + New to create your first playlist."
-                                            activeFilter == LibraryFilter.PLAYLISTS ->
-                                                "Tap + on any song in All to add it here."
-                                            else -> "No songs to show."
-                                        }
-                                        Text(
-                                            text = emptyMessage,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = Color.White.copy(alpha = 0.7f)
-                                        )
-                                    }
-                                } else {
+                                LibraryFilter.PLAYLISTS -> {
                                     LazyColumn(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         contentPadding = PaddingValues(bottom = bottomScrollPadding)
                                     ) {
-                                        items(displayedSongs, key = { it.id }) { song ->
-                                            val queueIndex = songs.indexOfFirst { it.id == song.id }
-                                            SongRow(
-                                                song = song,
-                                                isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
-                                                isFavorite = favoriteIds.contains(song.id),
-                                                onToggleFavorite = { toggleFavorite(song.id) },
-                                                onAddToPlaylist = { songForPlaylistDialog = song },
-                                                onClick = {
-                                                    val activeController = controller
-                                                    if (activeController != null && queueIndex >= 0) {
-                                                        if (activeOnlineSong != null) {
-                                                            activeOnlineSong = null
-                                                            onlineQueue = emptyList()
-                                                            onlineQueueIndex = -1
-                                                            StreamHeaders.currentHeaders = emptyMap()
-                                                            val mediaItems = songs.map { localSong ->
-                                                                val metadata = MediaMetadata.Builder()
-                                                                    .setTitle(localSong.title)
-                                                                    .setArtist(localSong.artist)
-                                                                    .setArtworkUri(localSong.albumArtUri)
-                                                                    .build()
-                                                                MediaItem.Builder()
-                                                                    .setMediaId(localSong.id.toString())
-                                                                    .setUri(localSong.contentUri)
-                                                                    .setMediaMetadata(metadata)
-                                                                    .build()
-                                                            }
-                                                            activeController.setMediaItems(mediaItems, queueIndex, 0L)
-                                                            activeController.prepare()
-                                                        } else {
-                                                            activeController.seekTo(queueIndex, 0L)
+                                        item {
+                                            Text(
+                                                text = "Online Playlists",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AuraNeonGreen
+                                            )
+                                        }
+                                        item {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                AuraChip(
+                                                    label = "+ New",
+                                                    selected = false,
+                                                    onClick = {
+                                                        newOnlinePlaylistName = ""
+                                                        showCreateOnlinePlaylistDialog = true
+                                                    }
+                                                )
+                                                onlinePlaylists.keys.forEach { name ->
+                                                    val count = onlinePlaylists[name]?.size ?: 0
+                                                    AuraChip(
+                                                        label = "$name ($count)",
+                                                        selected = selectedOnlinePlaylistName == name,
+                                                        onClick = { selectedOnlinePlaylistName = name }
+                                                    )
+                                                }
+                                                selectedOnlinePlaylistName?.let { activeName ->
+                                                    Text(
+                                                        text = "Delete",
+                                                        color = Color(0xFFFF6B6B),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(50))
+                                                            .background(Color(0xFF2B1C1C))
+                                                            .clickable { deleteOnlinePlaylist(activeName) }
+                                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (displayedOnlinePlaylistSongs.isEmpty()) {
+                                            item {
+                                                Text(
+                                                    text = if (onlinePlaylists.isEmpty()) {
+                                                        "Tap + New to create an online playlist."
+                                                    } else {
+                                                        "Tap + on any online song to add it here."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color.White.copy(alpha = 0.6f),
+                                                    modifier = Modifier.padding(vertical = 8.dp)
+                                                )
+                                            }
+                                        } else {
+                                            items(
+                                                displayedOnlinePlaylistSongs,
+                                                key = { "pl_online_${selectedOnlinePlaylistName}_${it.id}" }
+                                            ) { song ->
+                                                OnlineAudioRow(
+                                                    song = song,
+                                                    isLoading = onlineResolvingId == song.id,
+                                                    isFavorite = onlineFavoriteIds.contains(song.id),
+                                                    onToggleFavorite = { toggleOnlineFavorite(song) },
+                                                    onAddToPlaylist = { onlineSongForPlaylistDialog = song },
+                                                    onClick = {
+                                                        playOnlineAudio(
+                                                            song,
+                                                            queueSource = displayedOnlinePlaylistSongs
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        if (hasPermission) {
+                                            item {
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = "Local Playlists",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White.copy(alpha = 0.85f)
+                                                )
+                                            }
+                                            item {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    AuraChip(
+                                                        label = "+ New",
+                                                        selected = false,
+                                                        onClick = {
+                                                            newPlaylistName = ""
+                                                            showCreatePlaylistDialog = true
                                                         }
-                                                        currentIndex = queueIndex
-                                                        currentPositionMs = 0L
-                                                        totalDurationMs = song.durationMs
-                                                        recordRecent(song.id)
-                                                        activeController.play()
+                                                    )
+                                                    playlists.keys.forEach { name ->
+                                                        val count = playlists[name]?.size ?: 0
+                                                        AuraChip(
+                                                            label = "$name ($count)",
+                                                            selected = selectedPlaylistName == name,
+                                                            onClick = { selectedPlaylistName = name }
+                                                        )
+                                                    }
+                                                    selectedPlaylistName?.let { activeName ->
+                                                        Text(
+                                                            text = "Delete",
+                                                            color = Color(0xFFFF6B6B),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Medium,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(50))
+                                                                .background(Color(0xFF2B1C1C))
+                                                                .clickable { deletePlaylist(activeName) }
+                                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                        )
                                                     }
                                                 }
+                                            }
+
+                                            if (displayedSongs.isEmpty()) {
+                                                item {
+                                                    Text(
+                                                        text = if (playlists.isEmpty()) {
+                                                            "Tap + New to create a local playlist."
+                                                        } else {
+                                                            "Tap + on any local song in All to add it here."
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.6f),
+                                                        modifier = Modifier.padding(vertical = 8.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                items(displayedSongs, key = { "pl_local_${it.id}" }) { song ->
+                                                    val queueIndex = songs.indexOfFirst { it.id == song.id }
+                                                    SongRow(
+                                                        song = song,
+                                                        isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
+                                                        isFavorite = favoriteIds.contains(song.id),
+                                                        onToggleFavorite = { toggleFavorite(song.id) },
+                                                        onAddToPlaylist = { songForPlaylistDialog = song },
+                                                        onClick = {
+                                                            val activeController = controller
+                                                            if (activeController != null && queueIndex >= 0) {
+                                                                if (activeOnlineSong != null) {
+                                                                    activeOnlineSong = null
+                                                                    onlineQueue = emptyList()
+                                                                    onlineQueueIndex = -1
+                                                                    StreamHeaders.currentHeaders = emptyMap()
+                                                                    val mediaItems = songs.map { localSong ->
+                                                                        val metadata = MediaMetadata.Builder()
+                                                                            .setTitle(localSong.title)
+                                                                            .setArtist(localSong.artist)
+                                                                            .setArtworkUri(localSong.albumArtUri)
+                                                                            .build()
+                                                                        MediaItem.Builder()
+                                                                            .setMediaId(localSong.id.toString())
+                                                                            .setUri(localSong.contentUri)
+                                                                            .setMediaMetadata(metadata)
+                                                                            .build()
+                                                                    }
+                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
+                                                                    activeController.prepare()
+                                                                } else {
+                                                                    activeController.seekTo(queueIndex, 0L)
+                                                                }
+                                                                currentIndex = queueIndex
+                                                                currentPositionMs = 0L
+                                                                totalDurationMs = song.durationMs
+                                                                recordRecent(song.id)
+                                                                activeController.play()
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                LibraryFilter.ALL, LibraryFilter.RECENT -> {
+                                    if (!hasPermission) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(bottom = bottomScrollPadding),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "Allow access to your audio files to show your local songs.",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = Color.White.copy(alpha = 0.85f)
                                             )
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Button(
+                                                onClick = { permissionLauncher.launch(audioPermission) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = AuraNeonGreen,
+                                                    contentColor = Color.Black
+                                                ),
+                                                shape = RoundedCornerShape(16.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Allow Music Access",
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        if (activeFilter != LibraryFilter.RECENT) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Sort:",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.White.copy(alpha = 0.55f)
+                                                )
+                                                SortOption.entries.forEach { sort ->
+                                                    AuraChip(
+                                                        label = sort.label,
+                                                        selected = activeSort == sort,
+                                                        onClick = { activeSort = sort }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+
+                                        if (displayedSongs.isEmpty()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(bottom = bottomScrollPadding),
+                                                verticalArrangement = Arrangement.Center,
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                val emptyMessage = when {
+                                                    songs.isEmpty() -> "No music files found on this device."
+                                                    searchQuery.isNotBlank() -> "No songs match \"$searchQuery\"."
+                                                    activeFilter == LibraryFilter.RECENT -> "Play a song to see it in Recent."
+                                                    else -> "No songs to show."
+                                                }
+                                                Text(
+                                                    text = emptyMessage,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = Color.White.copy(alpha = 0.7f)
+                                                )
+                                            }
+                                        } else {
+                                            LazyColumn(
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                contentPadding = PaddingValues(bottom = bottomScrollPadding)
+                                            ) {
+                                                items(displayedSongs, key = { it.id }) { song ->
+                                                    val queueIndex = songs.indexOfFirst { it.id == song.id }
+                                                    SongRow(
+                                                        song = song,
+                                                        isCurrent = activeOnlineSong == null && queueIndex == currentIndex,
+                                                        isFavorite = favoriteIds.contains(song.id),
+                                                        onToggleFavorite = { toggleFavorite(song.id) },
+                                                        onAddToPlaylist = { songForPlaylistDialog = song },
+                                                        onClick = {
+                                                            val activeController = controller
+                                                            if (activeController != null && queueIndex >= 0) {
+                                                                if (activeOnlineSong != null) {
+                                                                    activeOnlineSong = null
+                                                                    onlineQueue = emptyList()
+                                                                    onlineQueueIndex = -1
+                                                                    StreamHeaders.currentHeaders = emptyMap()
+                                                                    val mediaItems = songs.map { localSong ->
+                                                                        val metadata = MediaMetadata.Builder()
+                                                                            .setTitle(localSong.title)
+                                                                            .setArtist(localSong.artist)
+                                                                            .setArtworkUri(localSong.albumArtUri)
+                                                                            .build()
+                                                                        MediaItem.Builder()
+                                                                            .setMediaId(localSong.id.toString())
+                                                                            .setUri(localSong.contentUri)
+                                                                            .setMediaMetadata(metadata)
+                                                                            .build()
+                                                                    }
+                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
+                                                                    activeController.prepare()
+                                                                } else {
+                                                                    activeController.seekTo(queueIndex, 0L)
+                                                                }
+                                                                currentIndex = queueIndex
+                                                                currentPositionMs = 0L
+                                                                totalDurationMs = song.durationMs
+                                                                recordRecent(song.id)
+                                                                activeController.play()
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1318,12 +1672,13 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
+        // Create Local Playlist Dialog
         if (showCreatePlaylistDialog) {
             AlertDialog(
                 onDismissRequest = { showCreatePlaylistDialog = false },
                 containerColor = AuraCard,
                 title = {
-                    Text(text = "New Playlist", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(text = "New Local Playlist", color = Color.White, fontWeight = FontWeight.Bold)
                 },
                 text = {
                     OutlinedTextField(
@@ -1358,6 +1713,7 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
+        // Add Local Song to Playlist Dialog
         songForPlaylistDialog?.let { targetSong ->
             AlertDialog(
                 onDismissRequest = { songForPlaylistDialog = null },
@@ -1379,7 +1735,7 @@ private fun AuraTunePlayerScreen() {
                         )
                         if (playlists.isEmpty()) {
                             Text(
-                                text = "No playlists yet. Create one first.",
+                                text = "No local playlists yet. Create one first.",
                                 color = Color.White.copy(alpha = 0.55f)
                             )
                         } else {
@@ -1426,6 +1782,150 @@ private fun AuraTunePlayerScreen() {
                 },
                 dismissButton = {
                     TextButton(onClick = { songForPlaylistDialog = null }) {
+                        Text("Done", color = Color.White.copy(alpha = 0.8f))
+                    }
+                }
+            )
+        }
+
+        // Create Online Playlist Dialog
+        if (showCreateOnlinePlaylistDialog) {
+            AlertDialog(
+                onDismissRequest = { showCreateOnlinePlaylistDialog = false },
+                containerColor = AuraCard,
+                title = {
+                    Text(text = "New Online Playlist", color = Color.White, fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    OutlinedTextField(
+                        value = newOnlinePlaylistName,
+                        onValueChange = { newOnlinePlaylistName = it },
+                        placeholder = { Text("Playlist name", color = Color.White.copy(alpha = 0.45f)) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AuraNeonGreen,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = AuraNeonGreen
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            createOnlinePlaylist(newOnlinePlaylistName)
+                            showCreateOnlinePlaylistDialog = false
+                        }
+                    ) {
+                        Text("Create", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreateOnlinePlaylistDialog = false }) {
+                        Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                    }
+                }
+            )
+        }
+
+        // Add Online Song to Playlist Dialog (includes default Favourites)
+        onlineSongForPlaylistDialog?.let { targetSong ->
+            val isFav = onlineFavoriteIds.contains(targetSong.id)
+            AlertDialog(
+                onDismissRequest = { onlineSongForPlaylistDialog = null },
+                containerColor = AuraCard,
+                title = {
+                    Text(
+                        text = "Save Song",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = targetSong.title,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        // Default Favourites row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isFav) Color(0xFF253322) else AuraCharcoal
+                                )
+                                .clickable { toggleOnlineFavorite(targetSong) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "♥ Favourites (Default)",
+                                color = if (isFav) AuraNeonGreen else Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isFav) "✓" else "+",
+                                color = if (isFav) AuraNeonGreen else Color.White.copy(alpha = 0.6f),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (onlinePlaylists.isNotEmpty()) {
+                            onlinePlaylists.forEach { (name, items) ->
+                                val isInPlaylist = items.any { it.id == targetSong.id }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isInPlaylist) Color(0xFF253322) else AuraCharcoal
+                                        )
+                                        .clickable { toggleSongInOnlinePlaylist(name, targetSong) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = name,
+                                        color = if (isInPlaylist) AuraNeonGreen else Color.White,
+                                        fontWeight = if (isInPlaylist) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = if (isInPlaylist) "✓" else "+",
+                                        color = if (isInPlaylist) AuraNeonGreen else Color.White.copy(alpha = 0.6f),
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Tap + New to create a custom playlist.",
+                                color = Color.White.copy(alpha = 0.55f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onlineSongForPlaylistDialog = null
+                            newOnlinePlaylistName = ""
+                            showCreateOnlinePlaylistDialog = true
+                        }
+                    ) {
+                        Text("+ New", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onlineSongForPlaylistDialog = null }) {
                         Text("Done", color = Color.White.copy(alpha = 0.8f))
                     }
                 }
@@ -1535,11 +2035,14 @@ private fun ForYouSection(
     basisLabel: String,
     recommended: List<YtSong>,
     discover: List<YtSong>,
+    favoriteIds: Set<String>,
     isLoading: Boolean,
     errorMessage: String?,
     resolvingId: String?,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPlayTrack: (YtSong, List<YtSong>) -> Unit,
+    onToggleFavorite: (YtSong) -> Unit,
+    onAddToPlaylist: (YtSong) -> Unit,
     onRetry: () -> Unit
 ) {
     LazyColumn(
@@ -1664,6 +2167,9 @@ private fun ForYouSection(
                 OnlineAudioRow(
                     song = song,
                     isLoading = resolvingId == song.id,
+                    isFavorite = favoriteIds.contains(song.id),
+                    onToggleFavorite = { onToggleFavorite(song) },
+                    onAddToPlaylist = { onAddToPlaylist(song) },
                     onClick = { onPlayTrack(song, discover) }
                 )
             }
@@ -1843,6 +2349,9 @@ private fun AuraChip(
 private fun OnlineAudioRow(
     song: YtSong,
     isLoading: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -1907,7 +2416,26 @@ private fun OnlineAudioRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "+",
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onAddToPlaylist)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        Text(
+            text = if (isFavorite) "♥" else "♡",
+            color = if (isFavorite) AuraNeonGreen else Color.White.copy(alpha = 0.58f),
+            fontSize = 20.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onToggleFavorite)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = if (song.durationMs > 0L) formatDuration(song.durationMs) else "--:--",
             style = MaterialTheme.typography.labelMedium,
