@@ -11,13 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -31,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,10 +45,16 @@ import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
-private val AuraCharcoalBg = Color(0xFF070908)
-private val AuraGlowTop = Color(0xFF17401E)
-private val AuraGlowMid = Color(0xFF0D232A)
+private val AuraCharcoalBg = Color(0xFF060807)
+private val AuraGlowTop = Color(0xFF164A20)
+private val AuraGlowMid = Color(0xFF0B2530)
 private val AuraGreen = Color(0xFF39FF14)
+
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE
+}
 
 /**
  * Shared real-time high-gloss Liquid Glass optics preset.
@@ -64,7 +72,7 @@ fun glossyLiquidGlassStyle(
         width = 1.5.dp,
         sides = 0.7f
     )
-    edgeShadow(Color.Black.copy(alpha = 0.12f))
+    edgeShadow(Color.Black.copy(alpha = 0.14f))
     edgeSoftness(0.5.dp)
 }
 
@@ -122,7 +130,7 @@ fun MiniPlayerBar(
                 width = 0.9.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.44f),
                         Color.White.copy(alpha = 0.10f),
                         Color.White.copy(alpha = 0.22f)
                     )
@@ -225,18 +233,27 @@ fun FullScreenNowPlaying(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    isFavorite: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
     onClose: () -> Unit,
     onSeek: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit
 ) {
     val playerHazeState = rememberHazeState()
+    val infoCardShape = RoundedCornerShape(26.dp)
     val deckShape = RoundedCornerShape(30.dp)
-    val closeButtonShape = RoundedCornerShape(50)
+    val artFrameShape = RoundedCornerShape(32.dp)
+    val pillShape = RoundedCornerShape(50)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // High-contrast ambient backdrop so refraction and specular edges pop
+        // Rich, high-contrast ambient layer captured by every Liquid Glass surface
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -249,12 +266,13 @@ fun FullScreenNowPlaying(
         ) {
             Box(
                 modifier = Modifier
-                    .size(340.dp)
+                    .size(360.dp)
                     .align(Alignment.TopCenter)
+                    .offset(y = (-40).dp)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                AuraGreen.copy(alpha = 0.28f),
+                                AuraGreen.copy(alpha = 0.34f),
                                 Color.Transparent
                             )
                         )
@@ -262,12 +280,27 @@ fun FullScreenNowPlaying(
             )
             Box(
                 modifier = Modifier
-                    .size(280.dp)
-                    .align(Alignment.BottomEnd)
+                    .size(300.dp)
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-80).dp, y = 40.dp)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF00D4FF).copy(alpha = 0.16f),
+                                Color(0xFF00D4FF).copy(alpha = 0.24f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(300.dp)
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 60.dp, y = 40.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                AuraGreen.copy(alpha = 0.22f),
                                 Color.Transparent
                             )
                         )
@@ -281,9 +314,11 @@ fun FullScreenNowPlaying(
                 .safeDrawingPadding()
                 .widthIn(max = 520.dp)
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Top bar with glass close button & glass status pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -295,20 +330,20 @@ fun FullScreenNowPlaying(
                         .hazeGlass(
                             input = HazeInput.Sources(playerHazeState),
                             style = glossyLiquidGlassStyle(
-                                shape = closeButtonShape,
+                                shape = pillShape,
                                 tintColor = Color.White.copy(alpha = 0.08f)
                             )
                         )
-                        .clip(closeButtonShape)
+                        .clip(pillShape)
                         .border(
                             width = 0.9.dp,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.48f),
                                     Color.White.copy(alpha = 0.12f)
                                 )
                             ),
-                            shape = closeButtonShape
+                            shape = pillShape
                         )
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center
@@ -321,66 +356,198 @@ fun FullScreenNowPlaying(
                     )
                 }
 
-                Text(
-                    text = "NOW PLAYING",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AuraGreen,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp
-                )
+                Box(
+                    modifier = Modifier
+                        .hazeGlass(
+                            input = HazeInput.Sources(playerHazeState),
+                            style = glossyLiquidGlassStyle(
+                                shape = pillShape,
+                                tintColor = Color.White.copy(alpha = 0.07f)
+                            )
+                        )
+                        .clip(pillShape)
+                        .border(
+                            width = 0.8.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.40f),
+                                    Color.White.copy(alpha = 0.10f)
+                                )
+                            ),
+                            shape = pillShape
+                        )
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "NOW PLAYING",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AuraGreen,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp
+                    )
+                }
 
-                Spacer(modifier = Modifier.size(44.dp))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .hazeGlass(
+                            input = HazeInput.Sources(playerHazeState),
+                            style = glossyLiquidGlassStyle(
+                                shape = pillShape,
+                                tintColor = Color.White.copy(alpha = 0.08f)
+                            )
+                        )
+                        .clip(pillShape)
+                        .border(
+                            width = 0.9.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.44f),
+                                    Color.White.copy(alpha = 0.12f)
+                                )
+                            ),
+                            shape = pillShape
+                        )
+                        .clickable(onClick = onAddToPlaylist),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "+",
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(26.dp))
 
+            // Liquid Glass framed artwork
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(30.dp))
+                    .hazeGlass(
+                        input = HazeInput.Sources(playerHazeState),
+                        style = glossyLiquidGlassStyle(
+                            shape = artFrameShape,
+                            tintColor = Color.White.copy(alpha = 0.08f)
+                        )
+                    )
+                    .clip(artFrameShape)
                     .border(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.36f),
-                                Color.White.copy(alpha = 0.08f)
+                                Color.White.copy(alpha = 0.48f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.24f)
                             )
                         ),
-                        shape = RoundedCornerShape(30.dp)
+                        shape = artFrameShape
                     )
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.12f)
+                            )
+                        )
+                    )
+                    .padding(10.dp)
             ) {
                 SongArtwork(
                     song = song,
-                    size = 264.dp,
-                    cornerRadius = 30.dp
+                    size = 248.dp,
+                    cornerRadius = 24.dp
                 )
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.76f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
             Spacer(modifier = Modifier.height(24.dp))
 
-            // High-gloss Liquid Glass control deck
+            // Liquid Glass song info card with Like & Save actions
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hazeGlass(
+                        input = HazeInput.Sources(playerHazeState),
+                        style = glossyLiquidGlassStyle(
+                            shape = infoCardShape,
+                            tintColor = Color.White.copy(alpha = 0.07f)
+                        )
+                    )
+                    .clip(infoCardShape)
+                    .border(
+                        width = 0.9.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.20f)
+                            )
+                        ),
+                        shape = infoCardShape
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.12f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.08f)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = song.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.76f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isFavorite) AuraGreen.copy(alpha = 0.22f)
+                            else Color.White.copy(alpha = 0.10f)
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            color = if (isFavorite) AuraGreen.copy(alpha = 0.65f)
+                            else Color.White.copy(alpha = 0.24f),
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isFavorite) "♥" else "♡",
+                        color = if (isFavorite) AuraGreen else Color.White,
+                        fontSize = 22.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // High-gloss Liquid Glass control deck with Seek, Shuffle, Prev, Play, Next, Repeat
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -445,9 +612,35 @@ fun FullScreenNowPlaying(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Shuffle button
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (shuffleEnabled) AuraGreen.copy(alpha = 0.22f)
+                                else Color.White.copy(alpha = 0.08f)
+                            )
+                            .border(
+                                width = 0.8.dp,
+                                color = if (shuffleEnabled) AuraGreen.copy(alpha = 0.65f)
+                                else Color.White.copy(alpha = 0.18f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = onToggleShuffle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "⇄",
+                            color = if (shuffleEnabled) AuraGreen else Color.White.copy(alpha = 0.8f),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Text(
                         text = "|◀",
                         color = Color.White,
@@ -456,12 +649,12 @@ fun FullScreenNowPlaying(
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(onClick = onPrevious)
-                            .padding(14.dp)
+                            .padding(12.dp)
                     )
 
                     Surface(
                         modifier = Modifier
-                            .size(70.dp)
+                            .size(72.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onTogglePlayPause),
                         color = AuraGreen,
@@ -485,12 +678,39 @@ fun FullScreenNowPlaying(
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(onClick = onNext)
-                            .padding(14.dp)
+                            .padding(12.dp)
                     )
+
+                    // Repeat button
+                    val repeatActive = repeatMode != RepeatMode.OFF
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (repeatActive) AuraGreen.copy(alpha = 0.22f)
+                                else Color.White.copy(alpha = 0.08f)
+                            )
+                            .border(
+                                width = 0.8.dp,
+                                color = if (repeatActive) AuraGreen.copy(alpha = 0.65f)
+                                else Color.White.copy(alpha = 0.18f),
+                                shape = CircleShape
+                            )
+                            .clickable(onClick = onCycleRepeat),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (repeatMode == RepeatMode.ONE) "↻1" else "↻",
+                            color = if (repeatActive) AuraGreen else Color.White.copy(alpha = 0.8f),
+                            fontSize = if (repeatMode == RepeatMode.ONE) 13.sp else 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.8f))
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
