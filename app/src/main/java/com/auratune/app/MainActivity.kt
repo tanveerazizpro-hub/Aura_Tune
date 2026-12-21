@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -226,10 +227,16 @@ private fun AuraTunePlayerScreen() {
     var onlineQueue by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var onlineQueueIndex by remember { mutableIntStateOf(-1) }
     var pendingAutoNext by remember { mutableStateOf(false) }
+    var pendingStreamRetry by remember { mutableStateOf(false) }
+    var consecutiveStreamFailures by remember { mutableIntStateOf(0) }
 
-    // Playback modes
+    // Playback modes & Sleep Timer
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(RepeatMode.OFF) }
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var sleepTimerEndAtMs by remember { mutableLongStateOf(0L) }
+    var sleepAtEndOfTrack by remember { mutableStateOf(false) }
+    var sleepTimerRemainingSec by remember { mutableLongStateOf(0L) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -239,6 +246,7 @@ private fun AuraTunePlayerScreen() {
     var showFullScreen by remember { mutableStateOf(false) }
 
     val isOnlineActive by rememberUpdatedState(activeOnlineSong != null)
+    val stopAtEndOfTrack by rememberUpdatedState(sleepAtEndOfTrack)
     val onlineFavoriteIds = remember(onlineFavorites) {
         onlineFavorites.map { it.id }.toSet()
     }
@@ -307,8 +315,22 @@ private fun AuraTunePlayerScreen() {
                 if (dur > 0L) {
                     totalDurationMs = dur
                 }
-                if (playbackState == Player.STATE_ENDED && isOnlineActive) {
-                    pendingAutoNext = true
+                if (playbackState == Player.STATE_READY && isOnlineActive) {
+                    consecutiveStreamFailures = 0
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    if (stopAtEndOfTrack) {
+                        sleepAtEndOfTrack = false
+                        activeController.pause()
+                    } else if (isOnlineActive) {
+                        pendingAutoNext = true
+                    }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (isOnlineActive) {
+                    pendingStreamRetry = true
                 }
             }
         }
@@ -327,6 +349,25 @@ private fun AuraTunePlayerScreen() {
                 totalDurationMs = dur
             }
             delay(500L)
+        }
+    }
+
+    // Sleep timer countdown
+    LaunchedEffect(sleepTimerEndAtMs, controller) {
+        if (sleepTimerEndAtMs <= 0L) {
+            sleepTimerRemainingSec = 0L
+            return@LaunchedEffect
+        }
+        while (sleepTimerEndAtMs > 0L) {
+            val remainingMs = sleepTimerEndAtMs - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                sleepTimerEndAtMs = 0L
+                sleepTimerRemainingSec = 0L
+                controller?.pause()
+                break
+            }
+            sleepTimerRemainingSec = (remainingMs + 999L) / 1000L
+            delay(1000L)
         }
     }
 
@@ -535,7 +576,11 @@ private fun AuraTunePlayerScreen() {
         forYouPrefs.saveOnlinePlaylists(updated)
     }
 
-    fun playOnlineAudio(song: YtSong, queueSource: List<YtSong>? = null) {
+    fun playOnlineAudio(
+        song: YtSong,
+        queueSource: List<YtSong>? = null,
+        isRetryAttempt: Boolean = false
+    ) {
         val activeController = controller ?: return
 
         if (queueSource != null && queueSource.isNotEmpty()) {
@@ -552,12 +597,27 @@ private fun AuraTunePlayerScreen() {
         scope.launch {
             onlineResolvingId = song.id
             onlineError = null
-            onlineStatusMessage = "Loading \"${song.title}\"..."
+            onlineStatusMessage = if (isRetryAttempt) {
+                "Retrying \"${song.title}\"..."
+            } else {
+                "Loading \"${song.title}\"..."
+            }
             try {
                 val stream = YouTubeMusicClient.resolveStream(song.id)
                 if (stream == null) {
+                    if (!isRetryAttempt && consecutiveStreamFailures < 3) {
+                        onlineResolvingId = null
+                        consecutiveStreamFailures++
+                        delay(400L)
+                        playOnlineAudio(song, queueSource = onlineQueue, isRetryAttempt = true)
+                        return@launch
+                    }
                     onlineStatusMessage = null
-                    onlineError = "Could not load audio for \"${song.title}\"."
+                    onlineError = "Skipped \"${song.title}\" (stream unavailable)."
+                    if (consecutiveStreamFailures < 3 && onlineQueue.size > 1) {
+                        consecutiveStreamFailures++
+                        pendingAutoNext = true
+                    }
                     return@launch
                 }
 
@@ -718,6 +778,25 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
+    // Auto-retry once on ExoPlayer stream error, then skip if it keeps failing
+    LaunchedEffect(pendingStreamRetry) {
+        if (pendingStreamRetry) {
+            pendingStreamRetry = false
+            val failedSong = activeOnlineYtSong ?: return@LaunchedEffect
+            if (consecutiveStreamFailures == 0 && onlineResolvingId == null) {
+                consecutiveStreamFailures = 1
+                playOnlineAudio(failedSong, queueSource = onlineQueue, isRetryAttempt = true)
+            } else if (consecutiveStreamFailures < 3 && onlineResolvingId == null) {
+                consecutiveStreamFailures++
+                onlineStatusMessage = "Stream error — skipping to next..."
+                playNextOnline(fromAutoEnd = false)
+            } else {
+                onlineStatusMessage = null
+                onlineError = "Playback stopped after repeated stream errors. Check your connection."
+            }
+        }
+    }
+
     fun runOnlineSearch(queryOverride: String? = null) {
         val q = (queryOverride ?: onlineQuery).trim()
         if (q.isEmpty()) return
@@ -838,6 +917,16 @@ private fun AuraTunePlayerScreen() {
         onlineFavoriteIds.contains(activeOnlineYtSong!!.id)
     } else {
         currentSong?.let { favoriteIds.contains(it.id) } ?: false
+    }
+
+    val sleepTimerLabel = when {
+        sleepAtEndOfTrack -> "End of track"
+        sleepTimerRemainingSec > 0L -> {
+            val mins = sleepTimerRemainingSec / 60L
+            val secs = sleepTimerRemainingSec % 60L
+            String.format("%d:%02d left", mins, secs)
+        }
+        else -> null
     }
 
     val bottomScrollPadding = if (currentSong != null) 168.dp else 98.dp
@@ -975,6 +1064,7 @@ private fun AuraTunePlayerScreen() {
                             resolvingId = onlineResolvingId,
                             bottomPadding = bottomScrollPadding,
                             onPlayTrack = { song, queue ->
+                                consecutiveStreamFailures = 0
                                 playOnlineAudio(song, queueSource = queue)
                             },
                             onToggleFavorite = { toggleOnlineFavorite(it) },
@@ -1159,6 +1249,7 @@ private fun AuraTunePlayerScreen() {
                                                 onToggleFavorite = { toggleOnlineFavorite(song) },
                                                 onAddToPlaylist = { onlineSongForPlaylistDialog = song },
                                                 onClick = {
+                                                    consecutiveStreamFailures = 0
                                                     playOnlineAudio(song, queueSource = onlineResults)
                                                 }
                                             )
@@ -1273,6 +1364,7 @@ private fun AuraTunePlayerScreen() {
                                                         onToggleFavorite = { toggleOnlineFavorite(song) },
                                                         onAddToPlaylist = { onlineSongForPlaylistDialog = song },
                                                         onClick = {
+                                                            consecutiveStreamFailures = 0
                                                             playOnlineAudio(
                                                                 song,
                                                                 queueSource = filteredOnlineFavorites
@@ -1418,6 +1510,7 @@ private fun AuraTunePlayerScreen() {
                                                     onToggleFavorite = { toggleOnlineFavorite(song) },
                                                     onAddToPlaylist = { onlineSongForPlaylistDialog = song },
                                                     onClick = {
+                                                        consecutiveStreamFailures = 0
                                                         playOnlineAudio(
                                                             song,
                                                             queueSource = displayedOnlinePlaylistSongs
@@ -1705,6 +1798,7 @@ private fun AuraTunePlayerScreen() {
                         },
                         onNext = {
                             if (activeOnlineSong != null) {
+                                consecutiveStreamFailures = 0
                                 playNextOnline(fromAutoEnd = false)
                             } else {
                                 controller?.let { activeController ->
@@ -1749,6 +1843,7 @@ private fun AuraTunePlayerScreen() {
                     isFavorite = currentIsFavorite,
                     shuffleEnabled = shuffleEnabled,
                     repeatMode = repeatMode,
+                    sleepTimerLabel = sleepTimerLabel,
                     onClose = { showFullScreen = false },
                     onSeek = { targetMs ->
                         currentPositionMs = targetMs
@@ -1765,6 +1860,7 @@ private fun AuraTunePlayerScreen() {
                     },
                     onPrevious = {
                         if (activeOnlineSong != null) {
+                            consecutiveStreamFailures = 0
                             playPreviousOnline()
                         } else {
                             controller?.let { activeController ->
@@ -1782,6 +1878,7 @@ private fun AuraTunePlayerScreen() {
                     },
                     onNext = {
                         if (activeOnlineSong != null) {
+                            consecutiveStreamFailures = 0
                             playNextOnline(fromAutoEnd = false)
                         } else {
                             controller?.let { activeController ->
@@ -1820,9 +1917,97 @@ private fun AuraTunePlayerScreen() {
                             RepeatMode.ALL -> RepeatMode.ONE
                             RepeatMode.ONE -> RepeatMode.OFF
                         }
+                    },
+                    onOpenSleepTimer = {
+                        showSleepTimerDialog = true
                     }
                 )
             }
+        }
+
+        // Sleep Timer Dialog
+        if (showSleepTimerDialog) {
+            AlertDialog(
+                onDismissRequest = { showSleepTimerDialog = false },
+                containerColor = AuraCard,
+                title = {
+                    Text(text = "Sleep Timer", color = Color.White, fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15, 30, 45, 60).forEach { minutes ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(AuraCharcoal)
+                                    .clickable {
+                                        sleepAtEndOfTrack = false
+                                        sleepTimerEndAtMs = System.currentTimeMillis() + minutes * 60_000L
+                                        showSleepTimerDialog = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = "$minutes minutes", color = Color.White)
+                                Text(text = "⏾", color = AuraNeonGreen)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sleepAtEndOfTrack) Color(0xFF253322) else AuraCharcoal)
+                                .clickable {
+                                    sleepTimerEndAtMs = 0L
+                                    sleepTimerRemainingSec = 0L
+                                    sleepAtEndOfTrack = true
+                                    showSleepTimerDialog = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "End of current track",
+                                color = if (sleepAtEndOfTrack) AuraNeonGreen else Color.White,
+                                fontWeight = if (sleepAtEndOfTrack) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(text = if (sleepAtEndOfTrack) "✓" else "⏾", color = AuraNeonGreen)
+                        }
+
+                        if (sleepTimerLabel != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF2B1C1C))
+                                    .clickable {
+                                        sleepTimerEndAtMs = 0L
+                                        sleepTimerRemainingSec = 0L
+                                        sleepAtEndOfTrack = false
+                                        showSleepTimerDialog = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "Turn Off Timer",
+                                    color = Color(0xFFFF8A8A),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSleepTimerDialog = false }) {
+                        Text("Close", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
 
         // Create Local Playlist Dialog
