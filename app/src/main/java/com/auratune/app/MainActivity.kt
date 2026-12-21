@@ -54,6 +54,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -591,6 +592,20 @@ private fun AuraTunePlayerScreen() {
         } else {
             activeController.seekTo(0L)
             currentPositionMs = 0L
+        }
+    }
+
+    // Keep system notification / lock-screen / headset controls synced with the online queue
+    SideEffect {
+        OnlineQueueBridge.isOnlineActive = activeOnlineSong != null
+        OnlineQueueBridge.onNext = { playNextOnline() }
+        OnlineQueueBridge.onPrevious = { playPreviousOnline() }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            OnlineQueueBridge.onNext = null
+            OnlineQueueBridge.onPrevious = null
         }
     }
 
