@@ -125,19 +125,6 @@ private enum class OnlineSubTab(val label: String) {
     CLIPS("Clips")
 }
 
-private data class MoodMix(
-    val label: String,
-    val query: String
-)
-
-private val AuraMoodMixes = listOf(
-    MoodMix("Trending", "top trending songs 2026"),
-    MoodMix("Chill", "chill lofi beats relax"),
-    MoodMix("Focus", "deep focus instrumental study"),
-    MoodMix("Energy", "high energy workout hits"),
-    MoodMix("Late Night", "late night vibes ambient songs")
-)
-
 private fun timeGreeting(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (hour) {
@@ -202,10 +189,9 @@ private fun AuraTunePlayerScreen() {
 
     // For You state
     var onlineHistory by remember { mutableStateOf(forYouPrefs.loadOnlineHistory()) }
-    var selectedMood by remember { mutableStateOf(AuraMoodMixes.first()) }
     var forYouRecommended by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var forYouDiscover by remember { mutableStateOf<List<YtSong>>(emptyList()) }
-    var forYouBasisLabel by remember { mutableStateOf("Based on trending picks") }
+    var forYouBasisLabel by remember { mutableStateOf("Based on your listening") }
     var forYouLoading by remember { mutableStateOf(false) }
     var forYouError by remember { mutableStateOf<String?>(null) }
     var forYouLoadedOnce by remember { mutableStateOf(false) }
@@ -372,7 +358,7 @@ private fun AuraTunePlayerScreen() {
         return "top trending songs 2026" to "Picked from trending tracks"
     }
 
-    fun loadForYouFeed(mood: MoodMix = selectedMood, refreshSeed: Boolean = false) {
+    fun loadForYouFeed(refreshSeed: Boolean = false) {
         scope.launch {
             forYouLoading = true
             forYouError = null
@@ -384,17 +370,20 @@ private fun AuraTunePlayerScreen() {
                 }
                 forYouBasisLabel = basisLabel
 
-                val recommended = YouTubeMusicClient.searchSongs(personalQuery).shuffled().take(10)
-                val discoverRaw = YouTubeMusicClient.searchSongs(mood.query)
+                val fetched = YouTubeMusicClient.searchSongs(personalQuery).shuffled()
+                val recommended = fetched.take(10)
                 val recIds = recommended.map { it.id }.toSet()
-                val discover = discoverRaw.filterNot { recIds.contains(it.id) }
-                    .ifEmpty { discoverRaw }
+                val morePicks = fetched.filterNot { recIds.contains(it.id) }
+                    .ifEmpty {
+                        YouTubeMusicClient.searchSongs("top trending songs 2026")
+                            .filterNot { recIds.contains(it.id) }
+                    }
                     .take(12)
 
                 forYouRecommended = recommended
-                forYouDiscover = discover
+                forYouDiscover = morePicks
                 forYouLoadedOnce = true
-                if (recommended.isEmpty() && discover.isEmpty()) {
+                if (recommended.isEmpty() && morePicks.isEmpty()) {
                     forYouError = "Could not load recommendations right now."
                 }
             } catch (e: Exception) {
@@ -550,7 +539,7 @@ private fun AuraTunePlayerScreen() {
                         !current.artist.equals("Online", ignoreCase = true) -> "${current.artist} mix"
                     current.title.isNotBlank() &&
                         !current.title.equals("Online Audio", ignoreCase = true) -> "${current.title} songs"
-                    else -> selectedMood.query
+                    else -> "top trending songs 2026"
                 }
                 val fetched = YouTubeMusicClient.searchSongs(seed)
                 val existingIds = onlineQueue.map { it.id }.toSet()
@@ -819,7 +808,7 @@ private fun AuraTunePlayerScreen() {
                                     shape = refreshShape
                                 )
                                 .clickable(enabled = !forYouLoading) {
-                                    loadForYouFeed(selectedMood, refreshSeed = true)
+                                    loadForYouFeed(refreshSeed = true)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                         )
@@ -832,7 +821,6 @@ private fun AuraTunePlayerScreen() {
                     MainTab.FOR_YOU -> {
                         ForYouSection(
                             history = onlineHistory,
-                            selectedMood = selectedMood,
                             basisLabel = forYouBasisLabel,
                             recommended = forYouRecommended,
                             discover = forYouDiscover,
@@ -840,14 +828,10 @@ private fun AuraTunePlayerScreen() {
                             errorMessage = forYouError,
                             resolvingId = onlineResolvingId,
                             bottomPadding = bottomScrollPadding,
-                            onSelectMood = { mood ->
-                                selectedMood = mood
-                                loadForYouFeed(mood, refreshSeed = false)
-                            },
                             onPlayTrack = { song, queue ->
                                 playOnlineAudio(song, queueSource = queue)
                             },
-                            onRetry = { loadForYouFeed(selectedMood, refreshSeed = true) }
+                            onRetry = { loadForYouFeed(refreshSeed = true) }
                         )
                     }
 
@@ -1548,7 +1532,6 @@ private fun LiquidGlassNavBar(
 @Composable
 private fun ForYouSection(
     history: List<YtSong>,
-    selectedMood: MoodMix,
     basisLabel: String,
     recommended: List<YtSong>,
     discover: List<YtSong>,
@@ -1556,7 +1539,6 @@ private fun ForYouSection(
     errorMessage: String?,
     resolvingId: String?,
     bottomPadding: androidx.compose.ui.unit.Dp,
-    onSelectMood: (MoodMix) -> Unit,
     onPlayTrack: (YtSong, List<YtSong>) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -1564,31 +1546,6 @@ private fun ForYouSection(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Vibe Mixes",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AuraMoodMixes.forEach { mood ->
-                        AuraChip(
-                            label = mood.label,
-                            selected = selectedMood == mood,
-                            onClick = { onSelectMood(mood) }
-                        )
-                    }
-                }
-            }
-        }
-
         if (history.isNotEmpty()) {
             item {
                 val quickPicks = history.take(6).chunked(2)
@@ -1697,7 +1654,7 @@ private fun ForYouSection(
         if (discover.isNotEmpty()) {
             item {
                 Text(
-                    text = "${selectedMood.label} Picks",
+                    text = "More Picks",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
