@@ -40,6 +40,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,7 +71,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,6 +159,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AuraTunePlayerScreen() {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val libraryPrefs = remember { LibraryPrefs(context) }
     val forYouPrefs = remember { ForYouPrefs(context) }
     val scope = rememberCoroutineScope()
@@ -199,6 +204,7 @@ private fun AuraTunePlayerScreen() {
 
     // For You state
     var onlineHistory by remember { mutableStateOf(forYouPrefs.loadOnlineHistory()) }
+    var recentSearchChips by remember { mutableStateOf(forYouPrefs.loadSeedQueries().take(5)) }
     var forYouRecommended by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var forYouDiscover by remember { mutableStateOf<List<YtSong>>(emptyList()) }
     var forYouBasisLabel by remember { mutableStateOf("Based on your listening") }
@@ -563,6 +569,7 @@ private fun AuraTunePlayerScreen() {
 
                 forYouPrefs.recordOnlinePlay(song)
                 onlineHistory = forYouPrefs.loadOnlineHistory()
+                recentSearchChips = forYouPrefs.loadSeedQueries().take(5)
 
                 activeController.setMediaItem(mediaItem)
                 activeController.prepare()
@@ -667,9 +674,13 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    fun runOnlineSearch() {
-        val q = onlineQuery.trim()
+    fun runOnlineSearch(queryOverride: String? = null) {
+        val q = (queryOverride ?: onlineQuery).trim()
         if (q.isEmpty()) return
+        if (queryOverride != null) {
+            onlineQuery = q
+        }
+        focusManager.clearFocus()
 
         val directId = YouTubeMusicClient.extractVideoId(q)
         if (directId != null) {
@@ -685,6 +696,7 @@ private fun AuraTunePlayerScreen() {
         }
 
         forYouPrefs.recordSeedQuery(q)
+        recentSearchChips = forYouPrefs.loadSeedQueries().take(5)
 
         scope.launch {
             onlineLoading = true
@@ -961,7 +973,25 @@ private fun AuraTunePlayerScreen() {
                                             color = Color.White.copy(alpha = 0.45f)
                                         )
                                     },
+                                    trailingIcon = {
+                                        if (onlineQuery.isNotEmpty()) {
+                                            Text(
+                                                text = "✕",
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable { onlineQuery = "" }
+                                                    .padding(8.dp)
+                                            )
+                                        }
+                                    },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { runOnlineSearch() }
+                                    ),
                                     shape = RoundedCornerShape(16.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = AuraNeonGreen,
@@ -988,6 +1018,31 @@ private fun AuraTunePlayerScreen() {
                                         text = "Go",
                                         fontWeight = FontWeight.Bold
                                     )
+                                }
+                            }
+
+                            // Recent search history chips
+                            if (recentSearchChips.isNotEmpty() && onlineQuery.isBlank() && onlineResults.isEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Recent Searches",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.6f)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    recentSearchChips.forEach { chip ->
+                                        AuraChip(
+                                            label = chip,
+                                            selected = false,
+                                            onClick = { runOnlineSearch(queryOverride = chip) }
+                                        )
+                                    }
                                 }
                             }
 
@@ -1094,7 +1149,25 @@ private fun AuraTunePlayerScreen() {
                                         color = Color.White.copy(alpha = 0.45f)
                                     )
                                 },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        Text(
+                                            text = "✕",
+                                            color = Color.White.copy(alpha = 0.7f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { searchQuery = "" }
+                                                .padding(8.dp)
+                                        )
+                                    }
+                                },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { focusManager.clearFocus() }
+                                ),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = AuraNeonGreen,
