@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 data class YtSong(
     val id: String,
@@ -33,12 +34,20 @@ data class YtStream(
     val headers: Map<String, String>
 )
 
+private data class CachedStream(
+    val stream: YtStream,
+    val cachedAtMs: Long
+)
+
 object StreamHeaders {
     @Volatile
     var currentHeaders: Map<String, String> = emptyMap()
 }
 
 object YouTubeMusicClient {
+    private const val STREAM_CACHE_TTL_MS = 15 * 60 * 1000L
+    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+
     private val httpClient by lazy {
         HttpClient(OkHttp)
     }
@@ -201,7 +210,29 @@ object YouTubeMusicClient {
         return seconds * 1000L
     }
 
-    suspend fun resolveStream(videoId: String): YtStream? = withContext(Dispatchers.IO) {
+    fun invalidateStreamCache(videoId: String) {
+        streamCache.remove(videoId)
+    }
+
+    suspend fun prefetchStream(videoId: String) {
+        val now = System.currentTimeMillis()
+        val cached = streamCache[videoId]
+        if (cached != null && now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return
+        resolveStream(videoId)
+    }
+
+    suspend fun resolveStream(
+        videoId: String,
+        forceRefresh: Boolean = false
+    ): YtStream? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = streamCache[videoId]
+            if (cached != null && now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) {
+                return@withContext cached.stream
+            }
+        }
+
         val attempts = listOf(
             ContentHints(wantVideo = false)
                 .withStreamCapabilities(allowHls = false, allowSabr = false),
@@ -222,10 +253,12 @@ object YouTubeMusicClient {
                 null
             }
             if (stream != null && !stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
-                return@withContext YtStream(
+                val resolved = YtStream(
                     audioUrl = stream.audioUrl,
                     headers = stream.headers
                 )
+                streamCache[videoId] = CachedStream(resolved, System.currentTimeMillis())
+                return@withContext resolved
             }
         }
         null
