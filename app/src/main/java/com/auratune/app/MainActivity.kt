@@ -578,8 +578,7 @@ private fun AuraTunePlayerScreen() {
 
     fun playOnlineAudio(
         song: YtSong,
-        queueSource: List<YtSong>? = null,
-        isRetryAttempt: Boolean = false
+        queueSource: List<YtSong>? = null
     ) {
         val activeController = controller ?: return
 
@@ -597,27 +596,12 @@ private fun AuraTunePlayerScreen() {
         scope.launch {
             onlineResolvingId = song.id
             onlineError = null
-            onlineStatusMessage = if (isRetryAttempt) {
-                "Retrying \"${song.title}\"..."
-            } else {
-                "Loading \"${song.title}\"..."
-            }
+            onlineStatusMessage = "Loading \"${song.title}\"..."
             try {
                 val stream = YouTubeMusicClient.resolveStream(song.id)
                 if (stream == null) {
-                    if (!isRetryAttempt && consecutiveStreamFailures < 3) {
-                        onlineResolvingId = null
-                        consecutiveStreamFailures++
-                        delay(400L)
-                        playOnlineAudio(song, queueSource = onlineQueue, isRetryAttempt = true)
-                        return@launch
-                    }
                     onlineStatusMessage = null
-                    onlineError = "Skipped \"${song.title}\" (stream unavailable)."
-                    if (consecutiveStreamFailures < 3 && onlineQueue.size > 1) {
-                        consecutiveStreamFailures++
-                        pendingAutoNext = true
-                    }
+                    onlineError = "Could not load audio for \"${song.title}\"."
                     return@launch
                 }
 
@@ -778,21 +762,17 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    // Auto-retry once on ExoPlayer stream error, then skip if it keeps failing
+    // Single skip on ExoPlayer stream error without stalling on double-extraction
     LaunchedEffect(pendingStreamRetry) {
         if (pendingStreamRetry) {
             pendingStreamRetry = false
-            val failedSong = activeOnlineYtSong ?: return@LaunchedEffect
-            if (consecutiveStreamFailures == 0 && onlineResolvingId == null) {
-                consecutiveStreamFailures = 1
-                playOnlineAudio(failedSong, queueSource = onlineQueue, isRetryAttempt = true)
-            } else if (consecutiveStreamFailures < 3 && onlineResolvingId == null) {
+            if (consecutiveStreamFailures < 2 && onlineResolvingId == null) {
                 consecutiveStreamFailures++
                 onlineStatusMessage = "Stream error — skipping to next..."
                 playNextOnline(fromAutoEnd = false)
             } else {
                 onlineStatusMessage = null
-                onlineError = "Playback stopped after repeated stream errors. Check your connection."
+                onlineError = "Playback stopped after repeated stream errors."
             }
         }
     }
