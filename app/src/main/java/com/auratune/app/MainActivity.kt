@@ -287,6 +287,7 @@ private fun AuraTunePlayerScreen() {
                             } else {
                                 "Importing ${tIndex + 1} / ${playlist.tracks.size}: ${entry.title}"
                             }
+                            if (tIndex > 0) delay(250L)
                             val query = "${entry.title} ${entry.artist}".trim()
                             val hit = try {
                                 YouTubeMusicClient.searchSongs(query).firstOrNull()
@@ -461,27 +462,13 @@ private fun AuraTunePlayerScreen() {
         hasPermission = granted
     }
 
+    // Load local songs list WITHOUT auto-loading index 0 into the mini-player on launch
     LaunchedEffect(hasPermission, controller) {
         val activeController = controller ?: return@LaunchedEffect
         if (hasPermission) {
             val loadedSongs = loadLocalSongs(context)
             songs = loadedSongs
-            if (loadedSongs.isNotEmpty() && activeController.mediaItemCount == 0 && activeOnlineSong == null) {
-                val mediaItems = loadedSongs.map { song ->
-                    val metadata = MediaMetadata.Builder()
-                        .setTitle(song.title)
-                        .setArtist(song.artist)
-                        .setArtworkUri(song.albumArtUri)
-                        .build()
-                    MediaItem.Builder()
-                        .setMediaId(song.id.toString())
-                        .setUri(song.contentUri)
-                        .setMediaMetadata(metadata)
-                        .build()
-                }
-                activeController.setMediaItems(mediaItems)
-                activeController.prepare()
-            } else if (loadedSongs.isNotEmpty() && activeController.mediaItemCount > 0 && activeOnlineSong == null) {
+            if (loadedSongs.isNotEmpty() && activeController.mediaItemCount > 0 && activeOnlineSong == null) {
                 currentIndex = activeController.currentMediaItemIndex
             }
         }
@@ -554,6 +541,40 @@ private fun AuraTunePlayerScreen() {
         val updated = listOf(songId) + recentIds.filterNot { it == songId }
         recentIds = updated
         libraryPrefs.saveRecent(updated)
+    }
+
+    fun playLocalSongAt(queueIndex: Int, song: Song) {
+        val activeController = controller ?: return
+        if (queueIndex < 0) return
+
+        if (activeOnlineSong != null || activeController.mediaItemCount == 0) {
+            activeOnlineSong = null
+            activeOnlineYtSong = null
+            onlineQueue = emptyList()
+            onlineQueueIndex = -1
+            StreamHeaders.currentHeaders = emptyMap()
+            val mediaItems = songs.map { localSong ->
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(localSong.title)
+                    .setArtist(localSong.artist)
+                    .setArtworkUri(localSong.albumArtUri)
+                    .build()
+                MediaItem.Builder()
+                    .setMediaId(localSong.id.toString())
+                    .setUri(localSong.contentUri)
+                    .setMediaMetadata(metadata)
+                    .build()
+            }
+            activeController.setMediaItems(mediaItems, queueIndex, 0L)
+            activeController.prepare()
+        } else {
+            activeController.seekTo(queueIndex, 0L)
+        }
+        currentIndex = queueIndex
+        currentPositionMs = 0L
+        totalDurationMs = song.durationMs
+        recordRecent(song.id)
+        activeController.play()
     }
 
     fun toggleFavorite(songId: Long) {
@@ -710,6 +731,17 @@ private fun AuraTunePlayerScreen() {
                 activeController.prepare()
                 activeController.play()
                 onlineStatusMessage = "Playing \"${song.title}\""
+
+                // Warm up the next track in the background for instant skipping
+                val nextInQueue = onlineQueue.getOrNull(onlineQueueIndex + 1)
+                if (nextInQueue != null) {
+                    scope.launch {
+                        try {
+                            YouTubeMusicClient.resolveStream(nextInQueue.id)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 onlineStatusMessage = null
                 onlineError = "Playback failed: ${e.message ?: "Unknown error"}"
@@ -751,7 +783,6 @@ private fun AuraTunePlayerScreen() {
             return
         }
 
-        // End of queue — fetch related tracks for endless autoplay
         val current = activeOnlineSong ?: return
         scope.launch {
             onlineResolvingId = "autoplay_next"
@@ -808,7 +839,6 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    // Keep system notification / lock-screen / headset controls synced with the online queue
     SideEffect {
         OnlineQueueBridge.isOnlineActive = activeOnlineSong != null
         OnlineQueueBridge.onNext = { playNextOnline(fromAutoEnd = false) }
@@ -831,7 +861,6 @@ private fun AuraTunePlayerScreen() {
         }
     }
 
-    // Single skip on ExoPlayer stream error without stalling on double-extraction
     LaunchedEffect(pendingStreamRetry) {
         if (pendingStreamRetry) {
             pendingStreamRetry = false
@@ -981,7 +1010,6 @@ private fun AuraTunePlayerScreen() {
     val bottomScrollPadding = if (currentSong != null) 168.dp else 98.dp
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Captured background + scrolling content layer for true Liquid Glass refraction on the floating dock
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1031,7 +1059,6 @@ private fun AuraTunePlayerScreen() {
             ) {
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Compact, clean header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1208,7 +1235,6 @@ private fun AuraTunePlayerScreen() {
                                 }
                             }
 
-                            // Recent search history chips
                             if (recentSearchChips.isNotEmpty() && onlineQuery.isBlank() && onlineResults.isEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
@@ -1441,39 +1467,7 @@ private fun AuraTunePlayerScreen() {
                                                         isFavorite = favoriteIds.contains(song.id),
                                                         onToggleFavorite = { toggleFavorite(song.id) },
                                                         onAddToPlaylist = { songForPlaylistDialog = song },
-                                                        onClick = {
-                                                            val activeController = controller
-                                                            if (activeController != null && queueIndex >= 0) {
-                                                                if (activeOnlineSong != null) {
-                                                                    activeOnlineSong = null
-                                                                    activeOnlineYtSong = null
-                                                                    onlineQueue = emptyList()
-                                                                    onlineQueueIndex = -1
-                                                                    StreamHeaders.currentHeaders = emptyMap()
-                                                                    val mediaItems = songs.map { localSong ->
-                                                                        val metadata = MediaMetadata.Builder()
-                                                                            .setTitle(localSong.title)
-                                                                            .setArtist(localSong.artist)
-                                                                            .setArtworkUri(localSong.albumArtUri)
-                                                                            .build()
-                                                                        MediaItem.Builder()
-                                                                            .setMediaId(localSong.id.toString())
-                                                                            .setUri(localSong.contentUri)
-                                                                            .setMediaMetadata(metadata)
-                                                                            .build()
-                                                                    }
-                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
-                                                                    activeController.prepare()
-                                                                } else {
-                                                                    activeController.seekTo(queueIndex, 0L)
-                                                                }
-                                                                currentIndex = queueIndex
-                                                                currentPositionMs = 0L
-                                                                totalDurationMs = song.durationMs
-                                                                recordRecent(song.id)
-                                                                activeController.play()
-                                                            }
-                                                        }
+                                                        onClick = { playLocalSongAt(queueIndex, song) }
                                                     )
                                                 }
                                             }
@@ -1661,39 +1655,7 @@ private fun AuraTunePlayerScreen() {
                                                         isFavorite = favoriteIds.contains(song.id),
                                                         onToggleFavorite = { toggleFavorite(song.id) },
                                                         onAddToPlaylist = { songForPlaylistDialog = song },
-                                                        onClick = {
-                                                            val activeController = controller
-                                                            if (activeController != null && queueIndex >= 0) {
-                                                                if (activeOnlineSong != null) {
-                                                                    activeOnlineSong = null
-                                                                    activeOnlineYtSong = null
-                                                                    onlineQueue = emptyList()
-                                                                    onlineQueueIndex = -1
-                                                                    StreamHeaders.currentHeaders = emptyMap()
-                                                                    val mediaItems = songs.map { localSong ->
-                                                                        val metadata = MediaMetadata.Builder()
-                                                                            .setTitle(localSong.title)
-                                                                            .setArtist(localSong.artist)
-                                                                            .setArtworkUri(localSong.albumArtUri)
-                                                                            .build()
-                                                                        MediaItem.Builder()
-                                                                            .setMediaId(localSong.id.toString())
-                                                                            .setUri(localSong.contentUri)
-                                                                            .setMediaMetadata(metadata)
-                                                                            .build()
-                                                                    }
-                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
-                                                                    activeController.prepare()
-                                                                } else {
-                                                                    activeController.seekTo(queueIndex, 0L)
-                                                                }
-                                                                currentIndex = queueIndex
-                                                                currentPositionMs = 0L
-                                                                totalDurationMs = song.durationMs
-                                                                recordRecent(song.id)
-                                                                activeController.play()
-                                                            }
-                                                        }
+                                                        onClick = { playLocalSongAt(queueIndex, song) }
                                                     )
                                                 }
                                             }
@@ -1788,39 +1750,7 @@ private fun AuraTunePlayerScreen() {
                                                         isFavorite = favoriteIds.contains(song.id),
                                                         onToggleFavorite = { toggleFavorite(song.id) },
                                                         onAddToPlaylist = { songForPlaylistDialog = song },
-                                                        onClick = {
-                                                            val activeController = controller
-                                                            if (activeController != null && queueIndex >= 0) {
-                                                                if (activeOnlineSong != null) {
-                                                                    activeOnlineSong = null
-                                                                    activeOnlineYtSong = null
-                                                                    onlineQueue = emptyList()
-                                                                    onlineQueueIndex = -1
-                                                                    StreamHeaders.currentHeaders = emptyMap()
-                                                                    val mediaItems = songs.map { localSong ->
-                                                                        val metadata = MediaMetadata.Builder()
-                                                                            .setTitle(localSong.title)
-                                                                            .setArtist(localSong.artist)
-                                                                            .setArtworkUri(localSong.albumArtUri)
-                                                                            .build()
-                                                                        MediaItem.Builder()
-                                                                            .setMediaId(localSong.id.toString())
-                                                                            .setUri(localSong.contentUri)
-                                                                            .setMediaMetadata(metadata)
-                                                                            .build()
-                                                                    }
-                                                                    activeController.setMediaItems(mediaItems, queueIndex, 0L)
-                                                                    activeController.prepare()
-                                                                } else {
-                                                                    activeController.seekTo(queueIndex, 0L)
-                                                                }
-                                                                currentIndex = queueIndex
-                                                                currentPositionMs = 0L
-                                                                totalDurationMs = song.durationMs
-                                                                recordRecent(song.id)
-                                                                activeController.play()
-                                                            }
-                                                        }
+                                                        onClick = { playLocalSongAt(queueIndex, song) }
                                                     )
                                                 }
                                             }
@@ -1834,7 +1764,6 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
-        // Floating high-gloss Liquid Glass bottom dock (Mini-Player + Navigation Pill)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1994,7 +1923,6 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
-        // Exportify CSV / ZIP Import Guide Dialog
         if (showCsvImportGuide) {
             AlertDialog(
                 onDismissRequest = { showCsvImportGuide = false },
@@ -2069,7 +1997,6 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
-        // Sleep Timer Dialog
         if (showSleepTimerDialog) {
             AlertDialog(
                 onDismissRequest = { showSleepTimerDialog = false },
@@ -2154,7 +2081,6 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
-        // Create Local Playlist Dialog
         if (showCreatePlaylistDialog) {
             AlertDialog(
                 onDismissRequest = { showCreatePlaylistDialog = false },
@@ -2195,7 +2121,6 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
-        // Add Local Song to Playlist Dialog
         songForPlaylistDialog?.let { targetSong ->
             AlertDialog(
                 onDismissRequest = { songForPlaylistDialog = null },
@@ -2270,7 +2195,6 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
-        // Create Online Playlist Dialog
         if (showCreateOnlinePlaylistDialog) {
             AlertDialog(
                 onDismissRequest = { showCreateOnlinePlaylistDialog = false },
@@ -2311,7 +2235,6 @@ private fun AuraTunePlayerScreen() {
             )
         }
 
-        // Add Online Song to Playlist Dialog (includes default Favourites)
         onlineSongForPlaylistDialog?.let { targetSong ->
             val isFav = onlineFavoriteIds.contains(targetSong.id)
             AlertDialog(
