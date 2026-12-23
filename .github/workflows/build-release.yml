@@ -6,7 +6,6 @@ on:
 jobs:
   build-release:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,25 +21,17 @@ jobs:
         with:
           gradle-version: "9.4.1"
 
-      - name: Generate Release Keystore
-        run: |
-          keytool -genkeypair \
-            -v \
-            -keystore "$RUNNER_TEMP/auratune-release.jks" \
-            -alias auratune \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass "auratune123" \
-            -keypass "auratune123" \
-            -dname "CN=AuraTune, OU=App, O=AuraTune, L=NA, S=NA, C=IN"
+      - name: Decode Permanent Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/auratune-release.jks"
 
       - name: Build Signed Release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/auratune-release.jks
-          KEYSTORE_PASSWORD: "auratune123"
-          KEY_ALIAS: "auratune"
-          KEY_PASSWORD: "auratune123"
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Upload Release APK
