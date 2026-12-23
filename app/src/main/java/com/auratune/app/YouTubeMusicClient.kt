@@ -1,266 +1,146 @@
 package com.auratune.app
 
-import com.metrolist.innertubex.InnerTube
-import com.metrolist.innertubex.cipher.PlayerConfigRepository
-import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
-import com.metrolist.innertubex.cipher.YouTubeCipherService
-import com.metrolist.innertubex.extraction.AudioQuality
-import com.metrolist.innertubex.extraction.ContentHints
-import com.metrolist.innertubex.extraction.InnerTubeExtractor
-import com.metrolist.innertubex.extraction.YtConfigParserImpl
-import com.metrolist.innertubex.models.YouTubeClient
-import com.metrolist.innertubex.pages.SearchFilter
-import com.metrolist.innertubex.pages.SongItem
-import com.metrolist.innertubex.pages.searchPage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.statement.bodyAsText
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
-
-data class YtSong(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val durationMs: Long,
-    val thumbnailUrl: String?
-)
-
-data class YtStream(
-    val audioUrl: String,
-    val headers: Map<String, String>
-)
-
-private data class CachedStream(
-    val stream: YtStream,
-    val cachedAtMs: Long
-)
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
 
 object StreamHeaders {
     @Volatile
     var currentHeaders: Map<String, String> = emptyMap()
 }
 
-object YouTubeMusicClient {
-    private const val STREAM_CACHE_TTL_MS = 15 * 60 * 1000L
-    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+object OnlineQueueBridge {
+    @Volatile
+    var isOnlineActive: Boolean = false
+    var onNext: (() -> Unit)? = null
+    var onPrevious: (() -> Unit)? = null
+}
 
-    private val httpClient by lazy {
-        HttpClient(OkHttp)
-    }
+class PlaybackService : MediaSessionService() {
 
-    private val client by lazy {
-        InnerTube(httpClient = httpClient)
-    }
+    private var mediaSession: MediaSession? = null
 
-    private val configStore by lazy {
-        RemotePlayerConfigStore(
-            httpClient = httpClient,
-            repository = PlayerConfigRepository.disabled()
-        )
-    }
+    @OptIn(UnstableApi::class)
+    override fun onCreate() {
+        super.onCreate()
 
-    private val cipherService by lazy {
-        YouTubeCipherService(httpClient, configStore)
-    }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(10_000)
 
-    private val extractor by lazy {
-        InnerTubeExtractor(
-            configParser = YtConfigParserImpl(
-                httpClient,
-                client,
-                configStore,
-                cipherService = cipherService
-            ),
-            cipherService = cipherService,
-            innerTube = client
-        )
-    }
-
-    private val videoIdRegex = Regex(
-        """(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})"""
-    )
-    private val rawIdRegex = Regex("""^[A-Za-z0-9_-]{11}$""")
-
-    fun extractVideoId(input: String): String? {
-        val trimmed = input.trim()
-        if (rawIdRegex.matches(trimmed)) return trimmed
-        return videoIdRegex.find(trimmed)?.groupValues?.getOrNull(1)
-    }
-
-    suspend fun searchSongs(query: String): List<YtSong> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return@withContext emptyList()
-
-        val page = client.searchPage(cleanQuery, SearchFilter.SONGS)
-        page.items
-            .filterIsInstance<SongItem>()
-            .map { item ->
-                val artistText = item.artists
-                    .mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
-                    .joinToString(", ")
-                    .ifBlank { "Unknown Artist" }
-
-                YtSong(
-                    id = item.id,
-                    title = item.title.ifBlank { "Unknown Title" },
-                    artist = artistText,
-                    durationMs = (item.durationSeconds?.toLong() ?: 0L) * 1000L,
-                    thumbnailUrl = item.thumbnail
-                )
+        val dataSourceFactory = DefaultDataSource.Factory(this) {
+            val dynamicHttp = httpFactory.createDataSource()
+            StreamHeaders.currentHeaders.forEach { (k, v) ->
+                dynamicHttp.setRequestProperty(k, v)
             }
-    }
+            dynamicHttp
+        }
 
-    suspend fun searchVideos(query: String): List<YtSong> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return@withContext emptyList()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000, // minBufferMs
+                50_000, // maxBufferMs
+                500,    // bufferForPlaybackMs (fast start)
+                1_000   // bufferForPlaybackAfterRebufferMs
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
-        val rawJson = client.search(
-            client = YouTubeClient.WEB,
-            query = cleanQuery
-        ).bodyAsText()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
 
-        val root = JSONObject(rawJson)
-        val results = mutableListOf<YtSong>()
-        val seenIds = mutableSetOf<String>()
-        collectVideoRenderers(root, results, seenIds)
-        results
-    }
+        val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
 
-    private fun collectVideoRenderers(
-        node: Any?,
-        out: MutableList<YtSong>,
-        seenIds: MutableSet<String>
-    ) {
-        when (node) {
-            is JSONObject -> {
-                val renderer = node.optJSONObject("videoRenderer")
-                if (renderer != null) {
-                    parseVideoRenderer(renderer)?.let { video ->
-                        if (seenIds.add(video.id)) {
-                            out.add(video)
-                        }
-                    }
-                    return
-                }
-                val keys = node.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    collectVideoRenderers(node.opt(key), out, seenIds)
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun seekToNext() {
+                if (OnlineQueueBridge.isOnlineActive) {
+                    OnlineQueueBridge.onNext?.invoke()
+                } else {
+                    super.seekToNext()
                 }
             }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    collectVideoRenderers(node.opt(i), out, seenIds)
+
+            override fun seekToNextMediaItem() {
+                if (OnlineQueueBridge.isOnlineActive) {
+                    OnlineQueueBridge.onNext?.invoke()
+                } else {
+                    super.seekToNextMediaItem()
+                }
+            }
+
+            override fun seekToPrevious() {
+                if (OnlineQueueBridge.isOnlineActive) {
+                    OnlineQueueBridge.onPrevious?.invoke()
+                } else {
+                    super.seekToPrevious()
+                }
+            }
+
+            override fun seekToPreviousMediaItem() {
+                if (OnlineQueueBridge.isOnlineActive) {
+                    OnlineQueueBridge.onPrevious?.invoke()
+                } else {
+                    super.seekToPreviousMediaItem()
+                }
+            }
+
+            override fun getAvailableCommands(): Player.Commands {
+                val base = super.getAvailableCommands()
+                return if (OnlineQueueBridge.isOnlineActive) {
+                    base.buildUpon()
+                        .add(Player.COMMAND_SEEK_TO_NEXT)
+                        .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                        .build()
+                } else {
+                    base
                 }
             }
         }
-    }
 
-    private fun parseVideoRenderer(renderer: JSONObject): YtSong? {
-        val videoId = renderer.optString("videoId").takeIf { it.isNotBlank() } ?: return null
-        val title = extractText(renderer.optJSONObject("title")).ifBlank { "Unknown Title" }
-        val channel = extractText(renderer.optJSONObject("ownerText"))
-            .ifBlank { extractText(renderer.optJSONObject("longBylineText")) }
-            .ifBlank { extractText(renderer.optJSONObject("shortBylineText")) }
-            .ifBlank { "Unknown Artist" }
-        val durationText = extractText(renderer.optJSONObject("lengthText"))
-        val durationMs = parseDurationMs(durationText)
-        val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-        val thumbnailUrl = if (thumbs != null && thumbs.length() > 0) {
-            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")
-                ?.takeIf { it.isNotBlank() }
-        } else {
-            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        }
-
-        return YtSong(
-            id = videoId,
-            title = title,
-            artist = channel,
-            durationMs = durationMs,
-            thumbnailUrl = thumbnailUrl
-        )
-    }
-
-    private fun extractText(obj: JSONObject?): String {
-        if (obj == null) return ""
-        val simple = obj.optString("simpleText")
-        if (simple.isNotBlank()) return simple
-        val runs = obj.optJSONArray("runs") ?: return ""
-        val sb = StringBuilder()
-        for (i in 0 until runs.length()) {
-            val part = runs.optJSONObject(i)?.optString("text").orEmpty()
-            sb.append(part)
-        }
-        return sb.toString().trim()
-    }
-
-    private fun parseDurationMs(text: String): Long {
-        if (text.isBlank()) return 0L
-        val parts = text.trim().split(":").mapNotNull { it.toLongOrNull() }
-        if (parts.isEmpty()) return 0L
-        var seconds = 0L
-        for (part in parts) {
-            seconds = seconds * 60L + part
-        }
-        return seconds * 1000L
-    }
-
-    fun invalidateStreamCache(videoId: String) {
-        streamCache.remove(videoId)
-    }
-
-    suspend fun prefetchStream(videoId: String) {
-        val now = System.currentTimeMillis()
-        val cached = streamCache[videoId]
-        if (cached != null && now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return
-        resolveStream(videoId)
-    }
-
-    suspend fun resolveStream(
-        videoId: String,
-        forceRefresh: Boolean = false
-    ): YtStream? = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        if (!forceRefresh) {
-            val cached = streamCache[videoId]
-            if (cached != null && now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) {
-                return@withContext cached.stream
-            }
-        }
-
-        val attempts = listOf(
-            ContentHints(wantVideo = false)
-                .withStreamCapabilities(allowHls = false, allowSabr = false),
-            ContentHints(wantVideo = false)
-                .withStreamCapabilities(allowHls = true, allowSabr = false),
-            ContentHints(wantVideo = false)
-                .withStreamCapabilities(allowHls = true, allowSabr = false, allowProgressive = true)
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        for (hints in attempts) {
-            val stream = try {
-                extractor.extract(
-                    videoId = videoId,
-                    hints = hints,
-                    audioQuality = AudioQuality.HIGH
-                )
-            } catch (_: Exception) {
-                null
-            }
-            if (stream != null && !stream.audioUrl.startsWith("sabr://", ignoreCase = true)) {
-                val resolved = YtStream(
-                    audioUrl = stream.audioUrl,
-                    headers = stream.headers
-                )
-                streamCache[videoId] = CachedStream(resolved, System.currentTimeMillis())
-                return@withContext resolved
-            }
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
+            .setSessionActivity(sessionActivityIntent)
+            .build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onDestroy() {
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
         }
-        null
+        super.onDestroy()
     }
 }
