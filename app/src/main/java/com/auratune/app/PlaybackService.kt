@@ -16,11 +16,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
-object StreamHeaders {
-    @Volatile
-    var currentHeaders: Map<String, String> = emptyMap()
-}
-
 object OnlineQueueBridge {
     @Volatile
     var isOnlineActive: Boolean = false
