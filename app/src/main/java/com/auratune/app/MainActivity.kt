@@ -200,7 +200,7 @@ private fun AuraTunePlayerScreen() {
     var newOnlinePlaylistName by remember { mutableStateOf("") }
     var onlineSongForPlaylistDialog by remember { mutableStateOf<YtSong?>(null) }
 
-    // Exportify CSV Import state
+    // Exportify CSV / ZIP Import state
     var showCsvImportGuide by remember { mutableStateOf(false) }
     var isImportingCsv by remember { mutableStateOf(false) }
     var csvImportStatus by remember { mutableStateOf<String?>(null) }
@@ -267,45 +267,51 @@ private fun AuraTunePlayerScreen() {
         if (uri != null && !isImportingCsv) {
             scope.launch {
                 isImportingCsv = true
-                csvImportStatus = "Reading CSV..."
+                csvImportStatus = "Reading file..."
                 try {
-                    val rawName = CsvPlaylistImporter.getFileName(context, uri)
-                    val entries = CsvPlaylistImporter.parseExportifyCsv(context, uri)
-                    if (entries.isEmpty()) {
-                        csvImportStatus = "No tracks found in CSV."
+                    val importedPlaylists = CsvPlaylistImporter.importFromUri(context, uri)
+                    if (importedPlaylists.isEmpty()) {
+                        csvImportStatus = "No playlist tracks found in file."
                         return@launch
                     }
 
-                    val matched = mutableListOf<YtSong>()
-                    entries.forEachIndexed { index, entry ->
-                        csvImportStatus = "Importing ${index + 1} / ${entries.size}: ${entry.title}"
-                        val query = "${entry.title} ${entry.artist}".trim()
-                        val hit = try {
-                            YouTubeMusicClient.searchSongs(query).firstOrNull()
-                        } catch (_: Exception) {
-                            null
+                    val updated = LinkedHashMap(onlinePlaylists)
+                    var totalImportedTracks = 0
+                    var lastPlaylistName: String? = null
+
+                    importedPlaylists.forEachIndexed { pIndex, playlist ->
+                        val matched = mutableListOf<YtSong>()
+                        playlist.tracks.forEachIndexed { tIndex, entry ->
+                            csvImportStatus = if (importedPlaylists.size > 1) {
+                                "Playlist ${pIndex + 1}/${importedPlaylists.size} (${playlist.name}): ${tIndex + 1}/${playlist.tracks.size}"
+                            } else {
+                                "Importing ${tIndex + 1} / ${playlist.tracks.size}: ${entry.title}"
+                            }
+                            val query = "${entry.title} ${entry.artist}".trim()
+                            val hit = try {
+                                YouTubeMusicClient.searchSongs(query).firstOrNull()
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (hit != null && matched.none { it.id == hit.id }) {
+                                matched.add(hit)
+                            }
                         }
-                        if (hit != null && matched.none { it.id == hit.id }) {
-                            matched.add(hit)
+
+                        if (matched.isNotEmpty()) {
+                            val existing = updated[playlist.name].orEmpty()
+                            val existingIds = existing.map { it.id }.toSet()
+                            updated[playlist.name] = existing + matched.filterNot { existingIds.contains(it.id) }
+                            totalImportedTracks += matched.size
+                            lastPlaylistName = playlist.name
                         }
                     }
 
-                    if (matched.isNotEmpty()) {
-                        val cleanName = rawName
-                            .replace("|||", " ")
-                            .replace(";;;", " ")
-                            .replace(":::", " ")
-                            .replace("###", " ")
-                            .trim()
-                            .ifBlank { "Imported Playlist" }
-                        val updated = LinkedHashMap(onlinePlaylists)
-                        val existing = updated[cleanName].orEmpty()
-                        val existingIds = existing.map { it.id }.toSet()
-                        updated[cleanName] = existing + matched.filterNot { existingIds.contains(it.id) }
+                    if (totalImportedTracks > 0) {
                         onlinePlaylists = updated
-                        selectedOnlinePlaylistName = cleanName
+                        selectedOnlinePlaylistName = lastPlaylistName
                         forYouPrefs.saveOnlinePlaylists(updated)
-                        csvImportStatus = "Imported ${matched.size} / ${entries.size} into \"$cleanName\""
+                        csvImportStatus = "Imported $totalImportedTracks tracks across ${importedPlaylists.size} playlist(s)."
                     } else {
                         csvImportStatus = "Could not match any tracks."
                     }
@@ -1505,7 +1511,7 @@ private fun AuraTunePlayerScreen() {
                                                     }
                                                 )
                                                 AuraChip(
-                                                    label = if (isImportingCsv) "Importing..." else "Import CSV",
+                                                    label = if (isImportingCsv) "Importing..." else "Import CSV / ZIP",
                                                     selected = false,
                                                     onClick = {
                                                         if (!isImportingCsv) {
@@ -1552,7 +1558,7 @@ private fun AuraTunePlayerScreen() {
                                             item {
                                                 Text(
                                                     text = if (onlinePlaylists.isEmpty()) {
-                                                        "Tap + New or Import CSV to add an online playlist."
+                                                        "Tap + New or Import CSV / ZIP to add an online playlist."
                                                     } else {
                                                         "Tap + on any online song to add it here."
                                                     },
@@ -1988,14 +1994,14 @@ private fun AuraTunePlayerScreen() {
             }
         }
 
-        // Exportify CSV Import Guide Dialog
+        // Exportify CSV / ZIP Import Guide Dialog
         if (showCsvImportGuide) {
             AlertDialog(
                 onDismissRequest = { showCsvImportGuide = false },
                 containerColor = AuraCard,
                 title = {
                     Text(
-                        text = "Import Playlist (CSV)",
+                        text = "Import Playlist (CSV / ZIP)",
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
@@ -2008,12 +2014,12 @@ private fun AuraTunePlayerScreen() {
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "2. Tap Export next to the playlist you want to save the .csv file.",
+                            text = "2. Tap Export (single .csv) or Export All (.zip) to download your playlists.",
                             color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "3. Come back here and tap Choose CSV File to import all tracks into AuraTune.",
+                            text = "3. Come back here and tap Choose File to import every track into AuraTune.",
                             color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -2042,11 +2048,17 @@ private fun AuraTunePlayerScreen() {
                         onClick = {
                             showCsvImportGuide = false
                             csvPickerLauncher.launch(
-                                arrayOf("text/csv", "text/comma-separated-values", "application/csv", "*/*")
+                                arrayOf(
+                                    "application/zip",
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "application/csv",
+                                    "*/*"
+                                )
                             )
                         }
                     ) {
-                        Text("Choose CSV File", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
+                        Text("Choose File", color = AuraNeonGreen, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
