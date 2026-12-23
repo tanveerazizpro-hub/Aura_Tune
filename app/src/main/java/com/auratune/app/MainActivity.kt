@@ -93,6 +93,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 private val AuraCharcoal = Color(0xFF070908)
@@ -130,6 +131,33 @@ private enum class SortOption(val label: String) {
 private enum class OnlineSubTab(val label: String) {
     MUSIC("Music"),
     CLIPS("Clips")
+}
+
+private data class CachedOnlineStream(
+    val audioUrl: String,
+    val headers: Map<String, String>,
+    val expiresAtMs: Long
+)
+
+private object OnlineStreamCache {
+    private const val TTL_MS = 2 * 60 * 60 * 1000L
+    private val map = ConcurrentHashMap<String, CachedOnlineStream>()
+
+    fun get(videoId: String): CachedOnlineStream? {
+        val hit = map[videoId] ?: return null
+        return if (hit.expiresAtMs > System.currentTimeMillis()) hit else {
+            map.remove(videoId)
+            null
+        }
+    }
+
+    fun put(videoId: String, audioUrl: String, headers: Map<String, String>) {
+        map[videoId] = CachedOnlineStream(
+            audioUrl = audioUrl,
+            headers = headers,
+            expiresAtMs = System.currentTimeMillis() + TTL_MS
+        )
+    }
 }
 
 private fun timeGreeting(): String {
@@ -683,22 +711,45 @@ private fun AuraTunePlayerScreen() {
             onlineQueueIndex = onlineQueue.indexOfFirst { it.id == song.id }
         }
 
+        // Optimistic UI update: show the tapped song in the mini-player immediately (0 ms delay)
+        val artUri = song.thumbnailUrl?.let { Uri.parse(it) }
+        activeOnlineYtSong = song
+        activeOnlineSong = Song(
+            id = -kotlin.math.abs(song.id.hashCode().toLong()),
+            title = song.title,
+            artist = song.artist,
+            durationMs = song.durationMs,
+            contentUri = Uri.EMPTY,
+            albumArtUri = artUri ?: Uri.EMPTY
+        )
+        currentPositionMs = 0L
+        totalDurationMs = song.durationMs
+        onlineResolvingId = song.id
+        onlineError = null
+        onlineStatusMessage = "Loading \"${song.title}\"..."
+
         scope.launch {
-            onlineResolvingId = song.id
-            onlineError = null
-            onlineStatusMessage = "Loading \"${song.title}\"..."
             try {
-                val stream = YouTubeMusicClient.resolveStream(song.id)
-                if (stream == null) {
-                    onlineStatusMessage = null
-                    onlineError = "Could not load audio for \"${song.title}\"."
-                    return@launch
+                val cached = OnlineStreamCache.get(song.id)
+                val (audioUrl, headers) = if (cached != null) {
+                    cached.audioUrl to cached.headers
+                } else {
+                    val resolved = YouTubeMusicClient.resolveStream(song.id)
+                    if (resolved == null) {
+                        onlineStatusMessage = null
+                        onlineError = "Could not load audio for \"${song.title}\"."
+                        return@launch
+                    }
+                    OnlineStreamCache.put(song.id, resolved.audioUrl, resolved.headers)
+                    resolved.audioUrl to resolved.headers
                 }
 
-                StreamHeaders.currentHeaders = stream.headers
+                // Guard against stale async result if the user tapped another song while loading
+                if (activeOnlineYtSong?.id != song.id) return@launch
 
-                val streamUri = Uri.parse(stream.audioUrl)
-                val artUri = song.thumbnailUrl?.let { Uri.parse(it) }
+                StreamHeaders.currentHeaders = headers
+
+                val streamUri = Uri.parse(audioUrl)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(song.title)
                     .setArtist(song.artist)
@@ -711,18 +762,6 @@ private fun AuraTunePlayerScreen() {
                     .setMediaMetadata(metadata)
                     .build()
 
-                activeOnlineYtSong = song
-                activeOnlineSong = Song(
-                    id = -kotlin.math.abs(song.id.hashCode().toLong()),
-                    title = song.title,
-                    artist = song.artist,
-                    durationMs = song.durationMs,
-                    contentUri = streamUri,
-                    albumArtUri = artUri ?: Uri.EMPTY
-                )
-                currentPositionMs = 0L
-                totalDurationMs = song.durationMs
-
                 forYouPrefs.recordOnlinePlay(song)
                 onlineHistory = forYouPrefs.loadOnlineHistory()
                 recentSearchChips = forYouPrefs.loadSeedQueries().take(5)
@@ -732,21 +771,28 @@ private fun AuraTunePlayerScreen() {
                 activeController.play()
                 onlineStatusMessage = "Playing \"${song.title}\""
 
-                // Warm up the next track in the background for instant skipping
+                // Prefetch the next track in the background into OnlineStreamCache
                 val nextInQueue = onlineQueue.getOrNull(onlineQueueIndex + 1)
-                if (nextInQueue != null) {
+                if (nextInQueue != null && OnlineStreamCache.get(nextInQueue.id) == null) {
                     scope.launch {
                         try {
-                            YouTubeMusicClient.resolveStream(nextInQueue.id)
+                            val nextStream = YouTubeMusicClient.resolveStream(nextInQueue.id)
+                            if (nextStream != null) {
+                                OnlineStreamCache.put(nextInQueue.id, nextStream.audioUrl, nextStream.headers)
+                            }
                         } catch (_: Exception) {
                         }
                     }
                 }
             } catch (e: Exception) {
-                onlineStatusMessage = null
-                onlineError = "Playback failed: ${e.message ?: "Unknown error"}"
+                if (activeOnlineYtSong?.id == song.id) {
+                    onlineStatusMessage = null
+                    onlineError = "Playback failed: ${e.message ?: "Unknown error"}"
+                }
             } finally {
-                onlineResolvingId = null
+                if (onlineResolvingId == song.id) {
+                    onlineResolvingId = null
+                }
             }
         }
     }
